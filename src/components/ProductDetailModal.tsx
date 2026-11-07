@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { X, Check, Shield, Mountain, Droplets, Sparkles, AlertCircle, ShoppingBag } from 'lucide-react';
+import { X, Check, Shield, ShoppingBag } from 'lucide-react';
 import { Product, ProductVariant } from '../types';
-import { DEFAULT_PRODUCT_IMAGE, resolveImageUrl } from '../services/images';
+import { DEFAULT_PRODUCT_IMAGE, getProductImages, resolveImageUrl } from '../services/images';
 
 interface ProductDetailModalProps {
   product: Product | null;
@@ -14,44 +14,38 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   onClose,
   onAddToCart
 }) => {
+  const [selectedVariant, setSelectedVariant] = useState<ProductVariant | null>(null);
+  const [quantity, setQuantity] = useState(1);
+  const [activeImageIndex, setActiveImageIndex] = useState(0);
+  const [activeTab, setActiveTab] = useState<'overview' | 'terroir' | 'ritual' | 'lab'>('overview');
+  const [addedNotice, setAddedNotice] = useState(false);
+
+  useEffect(() => {
+    setQuantity(1);
+    setSelectedVariant(product?.variants[0] ?? null);
+    setActiveImageIndex(0);
+  }, [product?.id]);
+
   if (!product) return null;
 
-  const [selectedVariant, setSelectedVariant] = useState<ProductVariant>(
-    product.variants[0] || {
+  const currentVariant = product.variants.find(variant => variant.id === selectedVariant?.id)
+    ?? product.variants[0]
+    ?? {
       id: 'default',
       name: 'Standard Unit',
       priceDiff: 0,
       stock: product.stock,
       sku: product.sku
-    }
-  );
+    };
 
-  const [quantity, setQuantity] = useState(1);
-  const [activeTab, setActiveTab] = useState<'overview' | 'terroir' | 'ritual' | 'lab'>('overview');
-  const [addedNotice, setAddedNotice] = useState(false);
-
-  // Always reset to 1 quantity on default when opened
-  useEffect(() => {
-    if (product) {
-      setQuantity(1);
-      setSelectedVariant(
-        product.variants[0] || {
-          id: 'default',
-          name: 'Standard Unit',
-          priceDiff: 0,
-          stock: product.stock,
-          sku: product.sku
-        }
-      );
-    }
-  }, [product.id]);
-
-  const currentUnitPrice = (product.salePrice || product.basePrice) + selectedVariant.priceDiff;
-  const isAvailable = selectedVariant.stock > 0;
+  const currentUnitPrice = (product.salePrice || product.basePrice) + currentVariant.priceDiff;
+  const isAvailable = currentVariant.stock > 0;
+  const productImages = getProductImages(product);
+  const activeImage = productImages[activeImageIndex] ?? product.image;
 
   const handleAdd = () => {
     if (!isAvailable) return;
-    onAddToCart(product, selectedVariant, quantity);
+    onAddToCart(product, currentVariant, quantity);
     setAddedNotice(true);
     setTimeout(() => setAddedNotice(false), 2000);
   };
@@ -70,7 +64,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           <div className="flex items-center gap-2 text-xs font-medium text-[#7A8074]">
             <span>{product.category}</span>
             <span aria-hidden="true">·</span>
-            <span className="font-mono text-xs">{selectedVariant.sku || product.sku}</span>
+            <span className="font-mono text-xs">{currentVariant.sku || product.sku}</span>
           </div>
 
           <button
@@ -90,8 +84,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             <div>
               <div className="relative aspect-[4/3] rounded-xl overflow-hidden border border-[#EAE6DF] bg-white shadow-xs">
                 <img
-                  src={resolveImageUrl(product.image)}
-                  alt={product.name}
+                  src={resolveImageUrl(activeImage)}
+                  alt={`${product.name} image ${activeImageIndex + 1}`}
                   referrerPolicy="no-referrer"
                   onError={(e) => {
                     const target = e.currentTarget;
@@ -101,13 +95,39 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   className="w-full h-full object-cover object-center"
                 />
               </div>
+              {productImages.length > 1 && (
+                <div className="mt-3 flex gap-2 overflow-x-auto pb-1" aria-label="Product image gallery">
+                  {productImages.map((image, index) => (
+                    <button
+                      key={`${image}-${index}`}
+                      type="button"
+                      onClick={() => setActiveImageIndex(index)}
+                      aria-label={`Show product image ${index + 1}`}
+                      aria-pressed={activeImageIndex === index}
+                      className={`w-14 h-14 shrink-0 rounded-lg overflow-hidden border transition-colors ${
+                        activeImageIndex === index
+                          ? 'border-[#1C3F30] ring-2 ring-[#1C3F30]/20'
+                          : 'border-[#EAE6DF] hover:border-[#1C3F30]/50'
+                      }`}
+                    >
+                      <img
+                        src={resolveImageUrl(image)}
+                        alt=""
+                        className="w-full h-full object-cover"
+                      />
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {/* Provenance Metadata Grid */}
               <div className="mt-6 grid grid-cols-2 gap-3 text-xs">
-                <div className="p-3 bg-white rounded-lg border border-[#EAE6DF]">
-                  <span className="text-[#7A8074] block mb-0.5">Sourcing Terroir</span>
-                  <span className="font-medium text-[#1C3F30]">{product.origin}</span>
-                </div>
+                {product.origin && (
+                  <div className="p-3 bg-white rounded-lg border border-[#EAE6DF]">
+                    <span className="text-[#7A8074] block mb-0.5">Product origin</span>
+                    <span className="font-medium text-[#1C3F30]">{product.origin}</span>
+                  </div>
+                )}
                 {product.altitude && (
                   <div className="p-3 bg-white rounded-lg border border-[#EAE6DF]">
                     <span className="text-[#7A8074] block mb-0.5">Elevation</span>
@@ -121,9 +141,9 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   </div>
                 )}
                 <div className="p-3 bg-white rounded-lg border border-[#EAE6DF]">
-                  <span className="text-[#7A8074] block mb-0.5">Quality Assurance</span>
+                  <span className="text-[#7A8074] block mb-0.5">Lab testing information</span>
                   <span className="font-medium text-[#1C3F30]">
-                    {product.labTested ? 'Certified Lab Tested' : 'Wild Raw Authenticity'}
+                    {product.labTested ? 'Listed in product data' : 'Not listed'}
                   </span>
                 </div>
               </div>
@@ -132,7 +152,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             {/* Quiet reassurance */}
             <div className="mt-6 flex items-center gap-2 text-xs text-[#6B7065] border-t border-[#EAE6DF] pt-4">
               <Shield className="w-4 h-4 text-[#1C3F30]" />
-              <span>Directly sourced without intermediaries · Delivered fresh across Nepal</span>
+              <span>Check product packaging for complete ingredients and use instructions.</span>
             </div>
           </div>
 
@@ -157,7 +177,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 </span>
                 {product.salePrice && (
                   <span className="text-sm text-[#8A9084] line-through tabular-nums">
-                    Rs. {(product.basePrice + selectedVariant.priceDiff).toLocaleString()}
+                    Rs. {(product.basePrice + currentVariant.priceDiff).toLocaleString()}
                   </span>
                 )}
                 <span className="text-xs text-[#7A8074]">
@@ -173,7 +193,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   </label>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     {product.variants.map((variant) => {
-                      const isSelected = selectedVariant.id === variant.id;
+                      const isSelected = currentVariant.id === variant.id;
                       const hasStock = variant.stock > 0;
                       return (
                         <button
@@ -220,9 +240,9 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     </span>
                     <button
                       type="button"
-                      onClick={() => setQuantity(Math.min(selectedVariant.stock, quantity + 1))}
+                      onClick={() => setQuantity(Math.min(currentVariant.stock, quantity + 1))}
                       className="px-3 py-1.5 text-sm text-[#1C1E1B] hover:bg-[#EAE6DF] rounded-r-lg transition-colors"
-                      disabled={quantity >= selectedVariant.stock}
+                      disabled={quantity >= currentVariant.stock}
                     >
                       +
                     </button>
@@ -230,9 +250,9 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 </div>
 
                 <div className="text-right text-xs">
-                  {selectedVariant.stock > 0 ? (
+                  {currentVariant.stock > 0 ? (
                     <span className="text-[#1C3F30] font-medium">
-                      In Stock · {selectedVariant.stock} units ready to ship
+                      In Stock · {currentVariant.stock} units ready to ship
                     </span>
                   ) : (
                     <span className="text-red-600 font-medium">
@@ -277,7 +297,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                         : 'text-[#7A8074] hover:text-[#1C1E1B]'
                     }`}
                   >
-                    Overview
+                    Details
                   </button>
                   <button
                     onClick={() => setActiveTab('ritual')}
@@ -287,7 +307,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                         : 'text-[#7A8074] hover:text-[#1C1E1B]'
                     }`}
                   >
-                    Ritual &amp; Use
+                    Use &amp; Care
                   </button>
                   <button
                     onClick={() => setActiveTab('terroir')}
@@ -297,7 +317,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                         : 'text-[#7A8074] hover:text-[#1C1E1B]'
                     }`}
                   >
-                    Terroir
+                    Product Info
                   </button>
                   <button
                     onClick={() => setActiveTab('lab')}
@@ -307,7 +327,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                         : 'text-[#7A8074] hover:text-[#1C1E1B]'
                     }`}
                   >
-                    Purity &amp; Lab
+                    Quality
                   </button>
                 </div>
 
@@ -330,33 +350,28 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
                   {activeTab === 'ritual' && (
                     <div className="space-y-2">
-                      <p className="font-medium text-[#1C3F30]">Suggested Daily Ritual:</p>
+                      <p className="font-medium text-[#1C3F30]">Use &amp; care instructions:</p>
                       <p>{product.ritual}</p>
-                      <p className="text-[#7A8074] text-[11px] pt-1">
-                        Best consumed consistently as part of a mindful morning or evening restorative practice.
-                      </p>
                     </div>
                   )}
 
                   {activeTab === 'terroir' && (
                     <div className="space-y-2">
-                      <p>
-                        Harvested in harmony with high-altitude Himalayan ecosystems. {product.origin}. 
-                        {product.harvestSeason ? ` Harvested strictly during: ${product.harvestSeason}.` : ''}
-                      </p>
-                      <p className="text-[#7A8074]">
-                        Ingredients: {product.ingredients.join(', ')}.
-                      </p>
+                      {product.origin && <p>Product origin: {product.origin}.</p>}
+                      {product.ingredients.length > 0 ? (
+                        <p className="text-[#7A8074]">Listed contents: {product.ingredients.join(', ')}.</p>
+                      ) : (
+                        <p className="text-[#7A8074]">Check the package for a complete ingredient list.</p>
+                      )}
                     </div>
                   )}
 
                   {activeTab === 'lab' && (
                     <div className="space-y-2">
-                      <p>
-                        Every batch undergoes rigorous quality assurance for heavy metals (Lead, Arsenic, Cadmium, Mercury), microbial purity, and active botanical constituent concentration.
-                      </p>
                       <div className="p-2.5 bg-[#F4F1EA] rounded-md font-mono text-[11px] text-[#1C3F30]">
-                        ✓ Heavy Metals: Negative (&lt;0.01 ppm) · Microbiologically Pure · Authentic Himalayan Origin
+                        {product.labTested
+                          ? 'The catalog lists this product as lab tested.'
+                          : 'No laboratory testing information is listed for this product.'}
                       </div>
                     </div>
                   )}

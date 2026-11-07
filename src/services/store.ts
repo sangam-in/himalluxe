@@ -1,42 +1,44 @@
-import { 
-  Product, 
-  Order, 
-  OrderStatus, 
-  Customer, 
-  Discount, 
-  FAQ, 
-  NotificationLog, 
-  NotificationSettings, 
+import {
+  Product,
+  Order,
+  OrderStatus,
+  Customer,
+  Discount,
+  FAQ,
+  NotificationLog,
+  NotificationSettings,
   StockAdjustmentLog,
   OrderItem,
   OrderCustomer
 } from '../types';
-import { 
-  INITIAL_PRODUCTS, 
-  INITIAL_ORDERS, 
-  INITIAL_CUSTOMERS, 
-  INITIAL_DISCOUNTS, 
-  INITIAL_FAQS, 
-  INITIAL_NOTIFICATIONS, 
-  INITIAL_NOTIFICATION_SETTINGS, 
-  INITIAL_STOCK_ADJUSTMENTS 
+import {
+  INITIAL_PRODUCTS,
+  INITIAL_ORDERS,
+  INITIAL_CUSTOMERS,
+  INITIAL_DISCOUNTS,
+  INITIAL_FAQS,
+  INITIAL_NOTIFICATIONS,
+  INITIAL_NOTIFICATION_SETTINGS,
+  INITIAL_STOCK_ADJUSTMENTS
 } from './initialData';
-import { 
-  fetchProductsApi, 
-  saveProductApi, 
-  deleteProductApi, 
-  adjustStockApi, 
-  createOrderApi, 
+import {
+  fetchProductsApi,
+  saveProductApi,
+  deleteProductApi,
+  adjustStockApi,
+  createOrderApi,
   updateOrderStatusApi,
   fetchOrdersApi,
   fetchStockLogsApi
 } from './api';
 import { normalizeImagePath } from './images';
+import { normalizeProductCategory } from './categories';
 
 export { normalizeImagePath } from './images';
 
 const STORAGE_KEYS = {
   PRODUCTS: 'himalluxe_products_v1',
+  PRODUCT_CATALOG_REVISION: 'himalluxe_product_catalog_revision',
   ORDERS: 'himalluxe_orders_v1',
   CUSTOMERS: 'himalluxe_customers_v1',
   DISCOUNTS: 'himalluxe_discounts_v1',
@@ -50,6 +52,7 @@ const STORAGE_KEYS = {
 // Simple event subscriber system for reactive updates
 type Listener = () => void;
 const listeners: Set<Listener> = new Set();
+const PRODUCT_CATALOG_REVISION = 'product-assets-v1';
 
 function notifyListeners() {
   listeners.forEach(fn => fn());
@@ -119,10 +122,71 @@ export async function syncWithMongoDB(): Promise<{ productsCount: number; orders
 
 export function getProducts(): Product[] {
   const items = getStored<Product[]>(STORAGE_KEYS.PRODUCTS, INITIAL_PRODUCTS);
-  return items.map(p => ({
-    ...p,
-    image: normalizeImagePath(p.image)
-  }));
+  const currentProducts = items.filter(p => p.id !== 'prod-honey-02');
+  let catalogRevision: string | null = null;
+
+  try {
+    catalogRevision = localStorage.getItem(STORAGE_KEYS.PRODUCT_CATALOG_REVISION);
+  } catch (error) {
+    console.error('[Store] Could not read the product catalog revision from local storage:', error);
+  }
+
+  const products = catalogRevision === PRODUCT_CATALOG_REVISION
+    ? currentProducts
+    : currentProducts.map(product => {
+        const catalogProduct = INITIAL_PRODUCTS.find(item => item.id === product.id);
+        if (!catalogProduct) return product;
+
+        const {
+          altitude: _altitude,
+          purityGrade: _purityGrade,
+          harvestSeason: _harvestSeason,
+          ...existingProduct
+        } = product;
+        const catalogVariantNames = new Map(
+          catalogProduct.variants.map(variant => [variant.id, variant.name])
+        );
+
+        return {
+          ...existingProduct,
+          name: catalogProduct.name,
+          subtitle: catalogProduct.subtitle,
+          description: catalogProduct.description,
+          category: catalogProduct.category,
+          image: catalogProduct.image,
+          origin: catalogProduct.origin,
+          benefits: catalogProduct.benefits,
+          ritual: catalogProduct.ritual,
+          ingredients: catalogProduct.ingredients,
+          labTested: catalogProduct.labTested,
+          variants: product.variants.map(variant => ({
+            ...variant,
+            name: catalogVariantNames.get(variant.id) ?? variant.name
+          }))
+        };
+      });
+
+  if (catalogRevision !== PRODUCT_CATALOG_REVISION || currentProducts.length !== items.length) {
+    try {
+      localStorage.setItem(STORAGE_KEYS.PRODUCTS, JSON.stringify(products));
+      localStorage.setItem(STORAGE_KEYS.PRODUCT_CATALOG_REVISION, PRODUCT_CATALOG_REVISION);
+    } catch (error) {
+      console.error('[Store] Could not migrate the product catalog in local storage:', error);
+    }
+  }
+
+  return products.map(p => {
+    const catalogImages = INITIAL_PRODUCTS.find(item => item.id === p.id)?.images;
+    const images = p.images?.length ? p.images : catalogImages?.length ? catalogImages : [p.image];
+    const normalizedImages = [...new Set(images.map(normalizeImagePath))];
+
+    return {
+      ...p,
+      category: normalizeProductCategory(p.category),
+      image: normalizeImagePath(p.image || normalizedImages[0]),
+      images: normalizedImages
+    };
+  });
 }
 
 export function getProductById(id: string): Product | undefined {
@@ -431,10 +495,10 @@ export function validatePromoCode(code: string, subtotal: number): { valid: bool
   }
 
   if (subtotal < found.minOrderAmount) {
-    return { 
-      valid: false, 
-      discountAmount: 0, 
-      message: `Minimum order of Rs. ${found.minOrderAmount.toLocaleString()} required for code ${found.code}.` 
+    return {
+      valid: false,
+      discountAmount: 0,
+      message: `Minimum order of Rs. ${found.minOrderAmount.toLocaleString()} required for code ${found.code}.`
     };
   }
 
@@ -456,7 +520,23 @@ export function validatePromoCode(code: string, subtotal: number): { valid: bool
 // ---------------- FAQS ----------------
 
 export function getFAQs(): FAQ[] {
-  return getStored<FAQ[]>(STORAGE_KEYS.FAQS, INITIAL_FAQS);
+  const faqs = getStored<FAQ[]>(STORAGE_KEYS.FAQS, INITIAL_FAQS);
+  const outdatedDefaultQuestions: Record<string, string> = {
+    'faq-01': 'How do I verify the authenticity and grade of Himalluxe Shilajit?',
+    'faq-02': 'What is the recommended daily ritual for taking Shilajit?',
+    'faq-03': 'Why is Himalluxe Mountain Honey different from supermarket honey?'
+  };
+  let didUpdate = false;
+  const updatedFaqs = faqs.map(faq => {
+    if (faq.question !== outdatedDefaultQuestions[faq.id]) return faq;
+    const replacement = INITIAL_FAQS.find(item => item.id === faq.id);
+    if (!replacement) return faq;
+    didUpdate = true;
+    return replacement;
+  });
+
+  if (didUpdate) setStored(STORAGE_KEYS.FAQS, updatedFaqs);
+  return updatedFaqs;
 }
 
 export function saveFAQ(faq: FAQ): void {

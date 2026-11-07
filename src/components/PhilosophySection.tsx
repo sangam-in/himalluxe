@@ -8,13 +8,13 @@ export const PhilosophySection: React.FC = () => {
         {/* Section Header */}
         <div className="max-w-xl space-y-4">
           <span className="text-[11px] tracking-[0.3em] uppercase text-[#7A8074] font-medium block">
-            Origin &amp; Discipline
+            THE HIMALLUXE COLLECTION
           </span>
           <h2 className="font-serif text-3xl sm:text-4xl text-[#1C3F30] font-normal leading-tight text-balance">
-            Rooted in Himalayan Altitudes, Verified by Science
+            Product Details, Clearly Presented
           </h2>
           <p className="text-sm text-[#52574E] font-light leading-relaxed">
-            We harvest only at high elevations where glacier melt, soil minerals, and air remain uncontaminated. Every batch is solar-cured and independently tested for purity.
+            Browse Shilajit resin, Bee Pollen, Hibiscus Flower Tea, and Honey Bee Soap. Check each product package for complete ingredient, origin, and use information.
           </p>
         </div>
 
@@ -26,10 +26,10 @@ export const PhilosophySection: React.FC = () => {
               01
             </span>
             <h3 className="font-serif text-lg font-normal text-[#1C3F30]">
-              Terroir Above 16,000 Feet
+              Premium Shilajit
             </h3>
             <p className="text-xs text-[#52574E] leading-relaxed font-light">
-              Our Shilajit resin and mountain botanicals are foraged from Upper Dolpo and Mustang—isolated alpine rock faces untouched by industrial runoff.
+              The product image shows a 25 g jar. Other size options and current prices are listed in the product details.
             </p>
           </div>
 
@@ -38,10 +38,10 @@ export const PhilosophySection: React.FC = () => {
               02
             </span>
             <h3 className="font-serif text-lg font-normal text-[#1C3F30]">
-              Surya Tapi Solar Purification
+              Bee Pollen
             </h3>
             <p className="text-xs text-[#52574E] leading-relaxed font-light">
-              No industrial boiling or chemicals. Pure spring water and Triphala are solar-infused over 45 days under Himalayan sunlight, preserving &gt;84% fulvic acid.
+              The jar shown lists a net weight of 100 g. Refer to the product packaging for complete ingredient and serving information.
             </p>
           </div>
 
@@ -50,10 +50,10 @@ export const PhilosophySection: React.FC = () => {
               03
             </span>
             <h3 className="font-serif text-lg font-normal text-[#1C3F30]">
-              Indigenous Honey Hunters
+              Tea &amp; Soap
             </h3>
             <p className="text-xs text-[#52574E] leading-relaxed font-light">
-              We collaborate with traditional Gurung cliff honey hunters in the Annapurnas, adhering to regenerative seasonal limits that sustain the hives.
+              Hibiscus Flower Tea and Honey Bee Soap are shown with their product photos. Check each package for full ingredients and use instructions.
             </p>
           </div>
 

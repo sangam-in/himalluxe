@@ -1,9 +1,12 @@
-export type ProductCategory = 
-  | 'All'
-  | 'Resins & Elixirs' 
-  | 'Mountain Honey & Bee' 
-  | 'Herbal Infusions' 
-  | 'Artisan Apothecary';
+export const PRODUCT_CATEGORIES = [
+  'Bee Products',
+  'Herbal Teas',
+  'Natural Soaps',
+  'Shilajit'
+] as const;
+
+export type ProductCategory = typeof PRODUCT_CATEGORIES[number];
+export type ProductFilterCategory = 'All Products' | ProductCategory;
 
 export interface ProductVariant {
   id: string;
@@ -18,7 +21,7 @@ export interface Product {
   name: string;
   subtitle: string;
   description: string;
-  category: 'Resins & Elixirs' | 'Mountain Honey & Bee' | 'Herbal Infusions' | 'Artisan Apothecary';
+  category: ProductCategory;
   basePrice: number; // In NPR
   salePrice?: number;
   stock: number;
@@ -26,6 +29,7 @@ export interface Product {
   sku: string;
   status: 'active' | 'draft';
   image: string;
+  images?: string[];
   origin: string;
   altitude?: string;
   purityGrade?: string;

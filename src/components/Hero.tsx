@@ -1,5 +1,5 @@
 import React from 'react';
-import heroImg from '../assets/images/hero_himalayan_peaks.jpg';
+import heroImg from '../assets/images/hero_himalluxe.png';
 
 interface HeroProps {
   onExploreClick: () => void;
@@ -11,19 +11,19 @@ export const Hero: React.FC<HeroProps> = ({ onExploreClick, onPhilosophyClick })
     <section id="hero" className="relative bg-[#FBF9F5] border-b border-[#EAE6DF]/60">
       <div className="max-w-6xl mx-auto px-5 sm:px-6 lg:px-8 py-14 sm:py-20 lg:py-24">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 sm:gap-12 lg:gap-16 items-center">
-          
+
           {/* Typography side */}
           <div className="lg:col-span-6 space-y-5 sm:space-y-7">
             <span className="text-[11px] tracking-[0.3em] uppercase text-[#7A8074] font-medium block">
-              Nepal Himalayas · 16,500 Feet
+              HIMALLUXE PRODUCT COLLECTION
             </span>
 
-            <h1             className="font-serif text-4xl sm:text-5xl lg:text-6xl text-[#1C3F30] font-normal leading-[1.08] tracking-tight text-balance">
-              Pure Botanicals &amp; Sacred Mountain Resins
+            <h1 className="font-serif text-4xl sm:text-5xl lg:text-6xl text-[#1C3F30] font-normal leading-[1.08] tracking-tight text-balance">
+              Botanicals &amp; Natural Care
             </h1>
 
             <p className="text-sm sm:text-base text-[#52574E] font-light leading-relaxed max-w-md">
-              Himalluxe offers solar-purified Gold Grade Shilajit resin, raw cliff honey, and hand-foraged alpine botanicals directly from high-altitude Nepal.
+              Explore Himalluxe Premium Shilajit, Bee Pollen, Hibiscus Flower Tea, and Honey Bee Soap. Product sizes and details are listed with each item.
             </p>
 
             <div className="pt-1 flex flex-wrap items-center gap-3 sm:gap-5">

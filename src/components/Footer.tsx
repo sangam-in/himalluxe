@@ -23,7 +23,7 @@ export const Footer: React.FC<FooterProps> = ({
               HIMALLUXE
             </span>
             <p className="text-xs sm:text-sm text-white/70 font-light leading-relaxed max-w-sm">
-              Authentic high-altitude Himalayan natural products. Wild harvested at 16,500 feet in Nepal. Unheated, solar-purified, and verified by independent laboratory analysis.
+              Explore Himalluxe Shilajit Resin, Bee Pollen, Hibiscus Flower Tea, and Honey Bee Soap. Refer to product packaging for complete ingredients and use instructions.
             </p>
             <div className="text-xs text-white/50 font-mono pt-2">
               Patan, Lalitpur · Kathmandu Valley, Nepal
@@ -97,11 +97,13 @@ export const Footer: React.FC<FooterProps> = ({
         <div className="pt-6 sm:pt-8 border-t border-white/10 flex flex-col sm:flex-row items-start sm:items-center justify-between text-[11px] text-white/50 gap-4">
           <p>© {new Date().getFullYear()} Himalluxe Natural Products Pvt. Ltd.</p>
           <div className="flex flex-wrap items-center gap-x-4 sm:gap-x-6 gap-y-2">
-            <span>Kathmandu Valley</span>
+            <span>Shilajit</span>
             <span>·</span>
-            <span>Upper Dolpo</span>
+            <span>Bee Pollen</span>
             <span>·</span>
-            <span>Annapurna</span>
+            <span>Hibiscus Tea</span>
+            <span>·</span>
+            <span>Honey Bee Soap</span>
           </div>
         </div>
 

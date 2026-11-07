@@ -14,7 +14,8 @@ import {
   CartItem, 
   Order, 
   OrderStatus, 
-  ProductCategory,
+  ProductFilterCategory,
+  PRODUCT_CATEGORIES,
   StockAdjustmentLog,
   NotificationLog
 } from './types';
@@ -63,13 +64,7 @@ import { Footer } from './components/Footer';
 import { AdminLayout } from './components/admin/AdminLayout';
 import { AdminLoginModal } from './components/admin/AdminLoginModal';
 
-const CATEGORIES: ProductCategory[] = [
-  'All',
-  'Resins & Elixirs',
-  'Mountain Honey & Bee',
-  'Herbal Infusions',
-  'Artisan Apothecary'
-];
+const CATEGORIES: ProductFilterCategory[] = ['All Products', ...PRODUCT_CATEGORIES];
 
 export default function App() {
   // Store reactive state
@@ -88,7 +83,7 @@ export default function App() {
   const [isAdmin, setIsAdmin] = useState(isAdminAuthenticated);
 
   // Customer Catalog Filters
-  const [selectedCategory, setSelectedCategory] = useState<ProductCategory>('All');
+  const [selectedCategory, setSelectedCategory] = useState<ProductFilterCategory>('All Products');
   const [catalogSearch, setCatalogSearch] = useState('');
   const [catalogSort, setCatalogSort] = useState<'featured' | 'price-asc' | 'price-desc' | 'name'>('featured');
 
@@ -96,7 +91,8 @@ export default function App() {
   const [cart, setCart] = useState<CartItem[]>(() => {
     try {
       const stored = localStorage.getItem('himalluxe_cart_v1');
-      return stored ? JSON.parse(stored) : [];
+      const items: CartItem[] = stored ? JSON.parse(stored) : [];
+      return items.filter(item => item.productId !== 'prod-honey-02');
     } catch {
       return [];
     }
@@ -331,7 +327,7 @@ export default function App() {
   // Filter & sort active catalog items
   const activeProducts = products.filter(p => p.status === 'active');
   const filteredProducts = activeProducts.filter(p => {
-    const matchCat = selectedCategory === 'All' || p.category === selectedCategory;
+    const matchCat = selectedCategory === 'All Products' || p.category === selectedCategory;
     const matchSearch = catalogSearch === '' || 
       p.name.toLowerCase().includes(catalogSearch.toLowerCase()) ||
       p.subtitle.toLowerCase().includes(catalogSearch.toLowerCase()) ||
@@ -469,7 +465,7 @@ export default function App() {
               <p className="font-serif text-xl text-[#1C3F30]">No botanicals matched your search</p>
               <button
                 onClick={() => {
-                  setSelectedCategory('All');
+                  setSelectedCategory('All Products');
                   setCatalogSearch('');
                 }}
                 className="text-xs uppercase tracking-widest text-[#1C3F30] underline underline-offset-4"

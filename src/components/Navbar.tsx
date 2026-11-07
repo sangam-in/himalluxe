@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ShoppingBag, ShieldCheck, Menu, X } from 'lucide-react';
 import { CartItem } from '../types';
+import logo from '../assets/images/himalluxe_logo.png';
 
 interface NavbarProps {
   cart: CartItem[];
@@ -21,17 +22,20 @@ export const Navbar: React.FC<NavbarProps> = ({
   const totalCartCount = cart.reduce((acc, item) => acc + item.quantity, 0);
 
   return (
-    <header className="sticky top-0 z-40 bg-[#FBF9F5]/90 backdrop-blur-md border-b border-[#EAE6DF]/60 transition-all">
+    <header className="sticky top-0 z-40 bg-[#f7f5eb]/90 backdrop-blur-md border-b border-[#EAE6DF]/60 transition-all">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between">
         
-        {/* Brand Wordmark - Ultra Minimalist Display */}
+        {/* Brand logo */}
         <button 
           onClick={() => onScrollToSection('hero')} 
           className="text-left group focus:outline-none"
+          aria-label="Himalluxe home"
         >
-          <span className="font-serif text-lg sm:text-2xl tracking-[0.18em] sm:tracking-[0.25em] font-normal text-[#1C3F30] uppercase group-hover:opacity-80 transition-opacity">
-            HIMALLUXE
-          </span>
+          <img
+            src={logo}
+            alt="Himalluxe"
+            className="w-36 sm:w-48 h-auto object-contain group-hover:opacity-80 transition-opacity"
+          />
         </button>
 
         {/* Quiet Editorial Navigation Links: Home, Shop, FAQ, Contact */}
@@ -89,7 +93,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
-        <div className="md:hidden border-b border-[#EAE6DF] bg-[#FBF9F5] px-6 py-6 space-y-4">
+        <div className="md:hidden border-b border-[#EAE6DF] bg-[#f7f5eb] px-6 py-6 space-y-4">
           <div className="flex flex-col space-y-4 text-xs tracking-widest uppercase font-medium text-[#1C1E1B]">
             <button
               onClick={() => {

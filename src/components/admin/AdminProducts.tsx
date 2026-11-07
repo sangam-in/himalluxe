@@ -8,16 +8,16 @@ import {
   X, 
   AlertTriangle, 
   Layers,
-  Image as ImageIcon,
   UploadCloud,
   CheckCircle2,
   Loader2,
   Cloud,
-  Sparkles
+  Sparkles,
+  Star
 } from 'lucide-react';
-import { Product, ProductVariant, ProductCategory } from '../../types';
+import { Product, ProductVariant, ProductCategory, ProductFilterCategory, PRODUCT_CATEGORIES } from '../../types';
 import { uploadImageToCloudinary } from '../../services/api';
-import { DEFAULT_PRODUCT_IMAGE, resolveImageUrl } from '../../services/images';
+import { DEFAULT_PRODUCT_IMAGE, getProductImages, resolveImageUrl } from '../../services/images';
 
 interface AdminProductsProps {
   products: Product[];
@@ -26,12 +26,20 @@ interface AdminProductsProps {
   onSelectProductForEdit?: (product: Product) => void;
 }
 
-const CATEGORIES: ProductCategory[] = [
-  'Resins & Elixirs',
-  'Mountain Honey & Bee',
-  'Herbal Infusions',
-  'Artisan Apothecary'
-];
+const CATEGORIES: ProductCategory[] = [...PRODUCT_CATEGORIES];
+const FILTER_CATEGORIES: ProductFilterCategory[] = ['All Products', ...CATEGORIES];
+
+function readImageFile(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(new Error(`Could not read ${file.name}.`));
+    };
+    reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));
+    reader.readAsDataURL(file);
+  });
+}
 
 export const AdminProducts: React.FC<AdminProductsProps> = ({
   products,
@@ -39,7 +47,7 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
   onDeleteProduct
 }) => {
   const [search, setSearch] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<string>('All');
+  const [selectedCategory, setSelectedCategory] = useState<ProductFilterCategory>('All Products');
   const [isEditing, setIsEditing] = useState(false);
   const [editProduct, setEditProduct] = useState<Product | null>(null);
 
@@ -47,10 +55,11 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [uploadMessage, setUploadMessage] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [imageUrlDraft, setImageUrlDraft] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const filteredProducts = products.filter(p => {
-    const matchCat = selectedCategory === 'All' || p.category === selectedCategory;
+    const matchCat = selectedCategory === 'All Products' || p.category === selectedCategory;
     const matchSearch = search === '' || 
       p.name.toLowerCase().includes(search.toLowerCase()) || 
       p.sku.toLowerCase().includes(search.toLowerCase());
@@ -63,23 +72,25 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
       name: '',
       subtitle: '',
       description: '',
-      category: 'Resins & Elixirs',
+      category: 'Shilajit',
       basePrice: 2000,
       stock: 20,
       lowStockThreshold: 10,
       sku: 'HL-' + Math.floor(100 + Math.random() * 900),
       status: 'active',
       image: DEFAULT_PRODUCT_IMAGE,
-      origin: 'Himalayas, Nepal',
-      benefits: ['Natural vitality support'],
-      ritual: 'Consume daily with warm spring water.',
-      ingredients: ['100% Pure Natural Himalayan Ingredients'],
-      labTested: true,
+      images: [DEFAULT_PRODUCT_IMAGE],
+      origin: '',
+      benefits: [],
+      ritual: 'Add the use instructions shown on the product packaging.',
+      ingredients: [],
+      labTested: false,
       variants: [
         { id: 'v1', name: 'Standard Jar', priceDiff: 0, stock: 20, sku: 'HL-VAR-01' }
       ]
     };
     setEditProduct(newProd);
+    setImageUrlDraft('');
     setUploadMessage(null);
     setUploadError(null);
     setIsEditing(true);
@@ -87,6 +98,7 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
 
   const handleStartEdit = (prod: Product) => {
     setEditProduct(JSON.parse(JSON.stringify(prod)));
+    setImageUrlDraft('');
     setUploadMessage(null);
     setUploadError(null);
     setIsEditing(true);
@@ -95,57 +107,93 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
   const handleSaveModal = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editProduct || !editProduct.name.trim()) return;
-    onSaveProduct(editProduct);
+    if (isUploadingImage) {
+      setUploadError('Wait for all image uploads to finish before saving.');
+      return;
+    }
+    const images = getProductImages(editProduct);
+    onSaveProduct({ ...editProduct, image: images[0], images });
     setIsEditing(false);
     setEditProduct(null);
   };
 
   const handleImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !editProduct) return;
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (!files.length || !editProduct) return;
 
-    if (!file.type.startsWith('image/')) {
-      setUploadError('Please select a valid image file (JPG, PNG, WebP).');
+    const invalidFiles = files.filter(file => !file.type.startsWith('image/') || file.size > 10 * 1024 * 1024);
+    const validFiles = files.filter(file => file.type.startsWith('image/') && file.size <= 10 * 1024 * 1024);
+    if (invalidFiles.length > 0) {
+      setUploadError(`${invalidFiles.map(file => file.name).join(', ')} ${invalidFiles.length === 1 ? 'is' : 'are'} not a supported image or exceeds 10MB.`);
+    } else {
+      setUploadError(null);
+    }
+    if (validFiles.length === 0) {
       return;
     }
 
     try {
       setIsUploadingImage(true);
-      setUploadError(null);
-      setUploadMessage('Reading and preparing image...');
+      setUploadMessage(`Uploading ${validFiles.length} image${validFiles.length === 1 ? '' : 's'}...`);
+      const results = await Promise.allSettled(validFiles.map(async file => {
+        const base64Data = await readImageFile(file);
+        const result = await uploadImageToCloudinary(base64Data, 'himalluxe/products');
+        const url = result.secure_url || result.url;
+        if (!url) throw new Error(`${file.name}: the upload did not return an image URL.`);
+        return url;
+      }));
+      const uploadedImages = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
+      const failedUploads = results.flatMap(result => result.status === 'rejected'
+        ? [result.reason instanceof Error ? result.reason.message : String(result.reason)]
+        : []);
 
-      const reader = new FileReader();
-      reader.onload = async (event) => {
-        const base64Data = event.target?.result as string;
-        if (!base64Data) {
-          setIsUploadingImage(false);
-          setUploadError('Failed to read image file');
-          return;
-        }
+      if (uploadedImages.length > 0) {
+        setEditProduct(prev => {
+          if (!prev) return prev;
+          const images = getProductImages(prev);
+          const mergedImages = [...images, ...uploadedImages.filter(url => !images.includes(url))];
+          return { ...prev, image: mergedImages[0], images: mergedImages };
+        });
+      }
 
-        setUploadMessage('Uploading directly to Cloudinary CDN...');
-        try {
-          const result = await uploadImageToCloudinary(base64Data, 'himalluxe/products');
-          const finalUrl = result.secure_url || result.url;
-          setEditProduct(prev => prev ? { ...prev, image: finalUrl } : null);
-          setUploadMessage(`Successfully uploaded to Cloudinary!`);
-        } catch (uploadErr: any) {
-          setUploadError(uploadErr?.message || 'Cloudinary upload failed');
-        } finally {
-          setIsUploadingImage(false);
-        }
-      };
-
-      reader.onerror = () => {
-        setIsUploadingImage(false);
-        setUploadError('Failed to read image file');
-      };
-
-      reader.readAsDataURL(file);
-    } catch (err: any) {
+      setUploadMessage(
+        uploadedImages.length > 0
+          ? `Added ${uploadedImages.length} image${uploadedImages.length === 1 ? '' : 's'} to the gallery.`
+          : null
+      );
+      if (failedUploads.length > 0) {
+        setUploadError(`${failedUploads.length} image${failedUploads.length === 1 ? '' : 's'} could not be uploaded: ${failedUploads.join('; ')}`);
+      }
+    } finally {
       setIsUploadingImage(false);
-      setUploadError(err?.message || 'Image upload failed');
     }
+  };
+
+  const addProductImage = (image: string) => {
+    setEditProduct(prev => {
+      if (!prev) return prev;
+      const images = getProductImages(prev);
+      if (images.includes(image)) return prev;
+      return { ...prev, images: [...images, image] };
+    });
+  };
+
+  const selectPrimaryImage = (image: string) => {
+    setEditProduct(prev => {
+      if (!prev) return prev;
+      const images = getProductImages(prev);
+      return { ...prev, image, images: [image, ...images.filter(item => item !== image)] };
+    });
+  };
+
+  const removeProductImage = (image: string) => {
+    setEditProduct(prev => {
+      if (!prev) return prev;
+      const images = getProductImages(prev).filter(item => item !== image);
+      const nextImages = images.length > 0 ? images : [DEFAULT_PRODUCT_IMAGE];
+      return { ...prev, image: nextImages[0], images: nextImages };
+    });
   };
 
   return (
@@ -174,7 +222,7 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
       {/* Filter and Search Bar */}
       <div className="bg-white p-4 rounded-xl border border-[#EAE6DF] flex flex-col sm:flex-row gap-3 items-center justify-between">
         <div className="flex flex-wrap gap-1">
-          {['All', ...CATEGORIES].map(cat => (
+          {FILTER_CATEGORIES.map(cat => (
             <button
               key={cat}
               onClick={() => setSelectedCategory(cat)}
@@ -254,7 +302,8 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
                             <span className="font-medium text-[#1C1E1B] block">{p.name}</span>
                             <div className="flex items-center gap-1.5 font-mono text-[10px] text-[#7A8074]">
                               <span>{p.sku}</span>
-                              {p.image?.includes('cloudinary') && (
+                              <span>{getProductImages(p).length} image{getProductImages(p).length === 1 ? '' : 's'}</span>
+                              {getProductImages(p).some(image => image.includes('cloudinary')) && (
                                 <span className="text-[9px] bg-sky-50 text-sky-700 px-1 rounded font-sans font-medium">Cloudinary</span>
                               )}
                             </div>
@@ -360,7 +409,7 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
                     value={editProduct.name}
                     onChange={(e) => setEditProduct({ ...editProduct, name: e.target.value })}
                     className="w-full px-3 py-2 text-xs bg-white border border-[#EAE6DF] rounded-lg focus:outline-none focus:border-[#1C3F30]"
-                    placeholder="e.g. Pure Himalayan Gold Grade Shilajit Resin"
+                    placeholder="e.g. Himalluxe Premium Shilajit Resin"
                   />
                 </div>
 
@@ -373,7 +422,7 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
                     value={editProduct.subtitle}
                     onChange={(e) => setEditProduct({ ...editProduct, subtitle: e.target.value })}
                     className="w-full px-3 py-2 text-xs bg-white border border-[#EAE6DF] rounded-lg focus:outline-none focus:border-[#1C3F30]"
-                    placeholder="e.g. Wild harvested at 16,500 ft in Upper Dolpo"
+                    placeholder="Add a concise product summary"
                   />
                 </div>
 
@@ -463,135 +512,148 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
                 </div>
               </div>
 
-              {/* Cloudinary Image Storage & Management */}
+              {/* Product Image Gallery */}
               <div className="p-4 bg-[#FBF9F5] rounded-xl border border-[#EAE6DF] space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5">
                     <Cloud className="w-4 h-4 text-sky-600" />
                     <label className="text-xs font-semibold text-[#1C3F30]">
-                      Cloudinary Botanical Image Storage
+                      Product Image Gallery
                     </label>
                   </div>
-                  {editProduct.image?.includes('cloudinary') && (
+                  {getProductImages(editProduct).some(image => image.includes('cloudinary')) && (
                     <span className="text-[10px] font-medium text-sky-700 bg-sky-100/80 px-2 py-0.5 rounded-full flex items-center gap-1">
                       <CheckCircle2 className="w-3 h-3" /> Cloudinary CDN Active
                     </span>
                   )}
                 </div>
 
-                {/* Upload Zone */}
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
-                  {/* Current Preview */}
-                  <div className="sm:col-span-3 flex flex-col items-center justify-center">
-                    <div className="relative w-24 h-24 rounded-xl border border-[#EAE6DF] bg-white overflow-hidden shadow-xs flex items-center justify-center">
-                      {editProduct.image ? (
-                        <img 
-                          src={resolveImageUrl(editProduct.image)}
-                          alt="Product preview" 
-                          referrerPolicy="no-referrer"
-                          onError={(e) => {
-                            e.currentTarget.onerror = null;
-                            e.currentTarget.src = resolveImageUrl(DEFAULT_PRODUCT_IMAGE);
-                          }}
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <ImageIcon className="w-8 h-8 text-[#A0A69A]" />
-                      )}
-                      {isUploadingImage && (
-                        <div className="absolute inset-0 bg-black/50 backdrop-blur-2xs flex flex-col items-center justify-center text-white">
-                          <Loader2 className="w-6 h-6 animate-spin text-white mb-1" />
-                          <span className="text-[9px] uppercase tracking-wider font-semibold">Uploading</span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Actions & File Input */}
-                  <div className="sm:col-span-9 space-y-2">
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-2">
                     <input
                       type="file"
                       ref={fileInputRef}
                       onChange={handleImageFileChange}
                       accept="image/*"
+                      multiple
                       className="hidden"
                     />
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        disabled={isUploadingImage}
-                        className="px-3.5 py-2 text-xs font-semibold bg-[#1C3F30] text-[#FBF9F5] hover:bg-[#142C22] rounded-lg transition-colors flex items-center gap-1.5 shadow-2xs disabled:opacity-50"
-                      >
-                        {isUploadingImage ? (
-                          <>
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            <span>Uploading to Cloudinary...</span>
-                          </>
-                        ) : (
-                          <>
-                            <UploadCloud className="w-3.5 h-3.5" />
-                            <span>Upload Local Image to Cloudinary</span>
-                          </>
-                        )}
-                      </button>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={isUploadingImage}
+                      className="px-3.5 py-2 text-xs font-semibold bg-[#1C3F30] text-[#FBF9F5] hover:bg-[#142C22] rounded-lg transition-colors flex items-center gap-1.5 shadow-2xs disabled:opacity-50"
+                    >
+                      {isUploadingImage ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UploadCloud className="w-3.5 h-3.5" />}
+                      <span>{isUploadingImage ? 'Uploading images...' : 'Upload Images'}</span>
+                    </button>
+                    <span className="text-[11px] text-[#7A8074]">Select multiple PNG, JPG, or WebP images, up to 10MB each.</span>
+                  </div>
 
-                      <span className="text-[11px] text-[#7A8074]">
-                        PNG, JPG, or WebP up to 10MB
-                      </span>
-                    </div>
+                  {uploadMessage && (
+                    <p className="text-[11px] text-emerald-700 font-medium flex items-center gap-1">
+                      <CheckCircle2 className="w-3.5 h-3.5" /> {uploadMessage}
+                    </p>
+                  )}
+                  {uploadError && (
+                    <p className="text-[11px] text-red-600 font-medium flex items-center gap-1">
+                      <AlertTriangle className="w-3.5 h-3.5" /> {uploadError}
+                    </p>
+                  )}
 
-                    {uploadMessage && (
-                      <p className="text-[11px] text-emerald-700 font-medium flex items-center gap-1">
-                        <CheckCircle2 className="w-3.5 h-3.5" /> {uploadMessage}
-                      </p>
-                    )}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    {getProductImages(editProduct).map((image, index) => (
+                      <div key={`${image}-${index}`} className="space-y-1">
+                        <div className="relative aspect-square rounded-lg border border-[#EAE6DF] bg-white overflow-hidden">
+                          <img
+                            src={resolveImageUrl(image)}
+                            alt={`${editProduct.name || 'Product'} gallery image ${index + 1}`}
+                            referrerPolicy="no-referrer"
+                            onError={(e) => {
+                              e.currentTarget.onerror = null;
+                              e.currentTarget.src = resolveImageUrl(DEFAULT_PRODUCT_IMAGE);
+                            }}
+                            className="w-full h-full object-cover"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => removeProductImage(image)}
+                            aria-label={`Remove image ${index + 1}`}
+                            className="absolute top-1 right-1 w-6 h-6 rounded-full bg-white/95 text-red-600 flex items-center justify-center shadow-sm hover:bg-red-50"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => selectPrimaryImage(image)}
+                          className={`w-full px-2 py-1 rounded-md text-[10px] font-medium flex items-center justify-center gap-1 ${
+                            index === 0
+                              ? 'bg-[#1C3F30] text-white'
+                              : 'bg-white border border-[#EAE6DF] text-[#52574E] hover:border-[#1C3F30]'
+                          }`}
+                        >
+                          {index === 0 && <Star className="w-3 h-3" />}
+                          {index === 0 ? 'Primary image' : 'Set as primary'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
 
-                    {uploadError && (
-                      <p className="text-[11px] text-red-600 font-medium flex items-center gap-1">
-                        <AlertTriangle className="w-3.5 h-3.5" /> {uploadError}
-                      </p>
-                    )}
-
-                    {/* Direct Image URL input */}
-                    <div className="pt-1">
-                      <label className="block text-[10px] text-[#7A8074] uppercase tracking-wider mb-1">
-                        Or Image URL / Cloudinary CDN Path
-                      </label>
+                  <div className="pt-1">
+                    <label className="block text-[10px] text-[#7A8074] uppercase tracking-wider mb-1">
+                      Add image URL / Cloudinary CDN path
+                    </label>
+                    <div className="flex flex-wrap gap-2">
                       <input
                         type="text"
-                        value={editProduct.image}
-                        onChange={(e) => setEditProduct({ ...editProduct, image: e.target.value })}
+                        value={imageUrlDraft}
+                        onChange={(e) => setImageUrlDraft(e.target.value)}
                         className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#EAE6DF] rounded-lg focus:outline-none focus:border-[#1C3F30] font-mono"
                         placeholder="https://res.cloudinary.com/..."
                       />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const imageUrl = imageUrlDraft.trim();
+                          if (!imageUrl) return;
+                          addProductImage(imageUrl);
+                          setImageUrlDraft('');
+                        }}
+                        disabled={!imageUrlDraft.trim()}
+                        className="shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium bg-white border border-[#EAE6DF] text-[#1C3F30] disabled:opacity-50"
+                      >
+                        Add to Gallery
+                      </button>
                     </div>
                   </div>
                 </div>
 
-                {/* Himalayan Botanical Image Presets */}
+                {/* Product Image Presets */}
                 <div className="border-t border-[#EAE6DF] pt-2">
                   <span className="text-[10px] text-[#7A8074] uppercase tracking-wider block mb-1.5">
-                    Or select from curated Himalayan botanical presets:
+                    Or select a product image:
                   </span>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
                     {[
-                      { img: '/src/assets/images/product_shilajit_resin.jpg', name: 'Shilajit' },
-                      { img: '/src/assets/images/product_mountain_honey.jpg', name: 'Cliff Honey' },
-                      { img: '/src/assets/images/product_bee_pollen.jpg', name: 'Bee Pollen' },
-                      { img: '/src/assets/images/product_honey_soap.jpg', name: 'Honey Soap' },
-                      { img: '/src/assets/images/product_hibiscus_tea.jpg', name: 'Wild Tea' }
+                      { img: '/src/assets/products/premium-shilajit.png', name: 'Shilajit' },
+                      { img: '/src/assets/products/bee-pollen.png', name: 'Bee Pollen' },
+                      { img: '/src/assets/products/𝗕𝗲𝗲 𝗽𝗼𝗹𝗹𝗲𝗻.png', name: 'Bee Pollen Alternate' },
+                      { img: '/src/assets/products/honey-bee-soap.png', name: 'Honey Bee Soap' },
+                      { img: '/src/assets/products/hibiscus-flower-tea.png', name: 'Hibiscus Flower Tea' },
+                      { img: '/src/assets/products/hibiscus-tea.png', name: 'Hibiscus Tea Alternate' }
                     ].map((item, i) => (
                       <button
                         key={i}
                         type="button"
                         onClick={() => {
-                          setEditProduct({ ...editProduct, image: item.img });
+                          addProductImage(item.img);
                           setUploadMessage(null);
+                          setUploadError(null);
                         }}
                         className={`w-12 h-12 rounded-lg border overflow-hidden transition-all ${
-                          editProduct.image === item.img ? 'ring-2 ring-[#1C3F30] border-transparent scale-105' : 'opacity-60 hover:opacity-100'
+                          getProductImages(editProduct).includes(item.img) ? 'ring-2 ring-[#1C3F30] border-transparent scale-105' : 'opacity-60 hover:opacity-100'
                         }`}
                         title={item.name}
                       >
@@ -614,7 +676,7 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
               <div className="space-y-4">
                 <div>
                   <label className="block text-xs font-semibold text-[#52574E] mb-1">
-                    Extended Ayurvedic Description
+                    Product Description
                   </label>
                   <textarea
                     rows={3}
@@ -626,7 +688,7 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
 
                 <div>
                   <label className="block text-xs font-semibold text-[#52574E] mb-1">
-                    Suggested Daily Ritual &amp; Dosage
+                    Usage &amp; Care Instructions
                   </label>
                   <input
                     type="text"
@@ -640,7 +702,7 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-[#52574E] mb-1">
-                      Origin &amp; Terroir
+                      Origin / Product Notes
                     </label>
                     <input
                       type="text"
@@ -651,7 +713,7 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-[#52574E] mb-1">
-                      Harvest Altitude
+                      Additional Product Details
                     </label>
                     <input
                       type="text"

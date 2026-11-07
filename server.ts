@@ -41,6 +41,7 @@ let mongoClient: MongoClient | null = null;
 let mongoDb: Db | null = null;
 let isMongoConnecting = false;
 let mongoConnectionError: string | null = null;
+const PRODUCT_CATALOG_REVISION = 'product-assets-v1';
 
 // Initial Fallback / Seed Catalog Data (Authentic Himalayan Collection)
 import { 
@@ -109,6 +110,7 @@ async function initMongoDB(uri?: string) {
 
     // Auto-seed collections if empty
     await seedMongoIfEmpty();
+    await synchronizeProductCatalog();
 
     // Pull initial synced products from MongoDB to local memory
     await pullFromMongo();
@@ -172,13 +174,82 @@ async function seedMongoIfEmpty() {
   }
 }
 
+async function synchronizeProductCatalog() {
+  if (!mongoDb) return;
+
+  const productsColl = mongoDb.collection('products');
+  for (const product of INITIAL_PRODUCTS) {
+    const existing = await productsColl.findOne(
+      { id: product.id },
+      { projection: { _catalogRevision: 1, image: 1, images: 1 } }
+    );
+    if (
+      existing?._catalogRevision === PRODUCT_CATALOG_REVISION
+      && Array.isArray(existing.images)
+      && existing.images.length > 0
+    ) continue;
+
+    const updateFields = {
+      name: product.name,
+      subtitle: product.subtitle,
+      description: product.description,
+      category: product.category,
+      image: existing?.image || product.image,
+      images: existing?.images?.length
+        ? existing.images
+        : product.images?.length ? product.images : [product.image],
+      origin: product.origin,
+      benefits: product.benefits,
+      ritual: product.ritual,
+      ingredients: product.ingredients,
+      labTested: product.labTested,
+      _catalogRevision: PRODUCT_CATALOG_REVISION,
+      _updatedAt: new Date().toISOString()
+    };
+
+    const update = {
+      $set: updateFields,
+      $unset: {
+        altitude: '',
+        purityGrade: '',
+        harvestSeason: ''
+      }
+    };
+
+    const picturedSizeVariant = product.id === 'prod-pollen-03'
+      ? product.variants.find(variant => variant.id === 'var-pol-150g')
+      : undefined;
+
+    if (picturedSizeVariant) {
+      await productsColl.updateOne(
+        { id: product.id },
+        {
+          ...update,
+          $set: {
+            ...updateFields,
+            'variants.$[variant].name': picturedSizeVariant.name
+          }
+        },
+        { arrayFilters: [{ 'variant.id': picturedSizeVariant.id }] }
+      );
+    } else {
+      await productsColl.updateOne({ id: product.id }, update);
+    }
+  }
+
+  const removedHoney = await productsColl.deleteOne({ id: 'prod-honey-02' });
+  if (removedHoney.deletedCount > 0) {
+    console.log('[MongoDB] Removed discontinued mountain honey product from the catalog.');
+  }
+}
+
 async function pullFromMongo() {
   if (!mongoDb) return;
   try {
     const prods = await mongoDb.collection('products').find({}).toArray();
     if (prods.length > 0) {
       localProducts = prods.map((doc: any) => {
-        const { _id, _syncedAt, ...prod } = doc;
+        const { _id, _syncedAt, _catalogRevision, ...prod } = doc;
         return prod;
       });
     }
@@ -341,7 +412,7 @@ async function createServer() {
         const docs = await mongoDb.collection('products').find({}).toArray();
         if (docs.length > 0) {
           const prods = docs.map((doc: any) => {
-            const { _id, _syncedAt, ...p } = doc;
+            const { _id, _syncedAt, _catalogRevision, ...p } = doc;
             return p;
           });
           localProducts = prods;

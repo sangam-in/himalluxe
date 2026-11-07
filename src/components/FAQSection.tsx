@@ -55,7 +55,7 @@ export const FAQSection: React.FC<FAQSectionProps> = ({ faqs, onOpenContact }) =
 
         {/* Quiet Contact Link */}
         <div className="pt-4 text-xs text-[#7A8074]">
-          Need personalized dosage or harvest details?{' '}
+          Need product information?{' '}
           <button
             onClick={onOpenContact}
             className="text-[#1C3F30] underline underline-offset-4 hover:opacity-75 font-medium"

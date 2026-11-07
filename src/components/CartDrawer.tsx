@@ -116,7 +116,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               </div>
               <p className="font-serif text-lg text-[#1C3F30]">Your bag is currently empty</p>
               <p className="text-xs text-[#6B7065] max-w-xs">
-                Explore our wild Himalayan harvest of pure Shilajit resin, raw mountain honey, and mountain botanicals.
+                Explore Shilajit Resin, Bee Pollen, Hibiscus Flower Tea, and Honey Bee Soap.
               </p>
               <button
                 onClick={onClose}
