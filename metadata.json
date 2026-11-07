@@ -1,0 +1,6 @@
+{
+  "name": "Himalluxe - Himalayan Natural Wellness & Botanicals",
+  "description": "Authentic Himalayan natural products store and management system featuring premium Shilajit resin, raw mountain honey, bee pollen, and botanical elixirs.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
