@@ -795,7 +795,8 @@ async function createServer() {
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        ws: { server: httpServer }
+        ws: { server: httpServer },
+        allowedHosts: ['.trycloudflare.com']
       },
       appType: 'spa'
     });
