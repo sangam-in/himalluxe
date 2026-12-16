@@ -1,45 +1,36 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  Search, 
-  ArrowUpDown, 
-  Sparkles, 
-  Check, 
-  ShieldCheck, 
-  ShoppingBag,
-  SlidersHorizontal
-} from 'lucide-react';
-import { 
-  Product, 
-  ProductVariant, 
-  CartItem, 
-  Order, 
-  OrderStatus, 
+import React, { Suspense, lazy, useState, useEffect, useMemo, useCallback } from 'react';
+import {
+  Product,
+  ProductVariant,
+  CartItem,
+  Order,
   ProductFilterCategory,
   PRODUCT_CATEGORIES,
   StockAdjustmentLog,
   NotificationLog
 } from './types';
-import { 
-  getProducts, 
-  getOrders, 
-  getCustomers, 
-  getDiscounts, 
-  getFAQs, 
-  getNotifications, 
-  getNotificationSettings, 
-  getStockAdjustments, 
-  subscribeToStore, 
-  saveProduct, 
-  deleteProduct, 
-  adjustStock, 
-  updateOrderStatus, 
-  saveDiscount, 
-  deleteDiscount, 
-  saveFAQ, 
-  deleteFAQ, 
-  saveNotificationSettings, 
-  resetStoreToDefaults, 
-  markNotificationRead, 
+import {
+  getProducts,
+  getOrders,
+  getCustomers,
+  getDiscounts,
+  getFAQs,
+  getNotifications,
+  getNotificationSettings,
+  getStockAdjustments,
+  subscribeToStore,
+  saveProduct,
+  deleteProduct,
+  adjustStock,
+  updateLowStockThreshold,
+  updateOrderStatus,
+  saveDiscount,
+  deleteDiscount,
+  saveFAQ,
+  deleteFAQ,
+  saveNotificationSettings,
+  resetStoreToDefaults,
+  markNotificationRead,
   markAllNotificationsRead,
   isAdminAuthenticated,
   setAdminAuthenticated,
@@ -60,11 +51,23 @@ import { FAQSection } from './components/FAQSection';
 import { ContactModal } from './components/ContactModal';
 import { Footer } from './components/Footer';
 
-// Admin Components
-import { AdminLayout } from './components/admin/AdminLayout';
-import { AdminLoginModal } from './components/admin/AdminLoginModal';
+// Code-split Admin Console so storefront visitors do not download admin JS eagerly
+const AdminLayout = lazy(() =>
+  import('./components/admin/AdminLayout').then((m) => ({ default: m.AdminLayout }))
+);
+const AdminLoginModal = lazy(() =>
+  import('./components/admin/AdminLoginModal').then((m) => ({ default: m.AdminLoginModal }))
+);
 
 const CATEGORIES: ProductFilterCategory[] = ['All Products', ...PRODUCT_CATEGORIES];
+
+function clearAdminUrl() {
+  if (window.location.hash === '#admin' || window.location.hash === '#/admin') {
+    window.history.pushState(null, '', window.location.pathname);
+  } else if (window.location.pathname === '/admin') {
+    window.history.pushState(null, '', '/');
+  }
+}
 
 export default function App() {
   // Store reactive state
@@ -98,7 +101,7 @@ export default function App() {
     }
   });
   const [isCartOpen, setIsCartOpen] = useState(false);
-  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [appliedDiscountCode, setAppliedDiscountCode] = useState('');
   const [appliedDiscountAmount, setAppliedDiscountAmount] = useState(0);
@@ -106,6 +109,11 @@ export default function App() {
   const [isTrackerOpen, setIsTrackerOpen] = useState(false);
   const [trackingOrderId, setTrackingOrderId] = useState<string | undefined>();
   const [isContactOpen, setIsContactOpen] = useState(false);
+
+  const selectedProduct = useMemo(
+    () => (selectedProductId ? products.find(p => p.id === selectedProductId) ?? null : null),
+    [products, selectedProductId]
+  );
 
   // Sync cart to storage
   useEffect(() => {
@@ -126,7 +134,6 @@ export default function App() {
       setIsAdmin(isAdminAuthenticated());
     });
 
-    // Pull latest data directly from MongoDB Atlas
     syncWithMongoDB().catch(() => {});
 
     return unsubscribe;
@@ -155,7 +162,7 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'A' || e.key === 'a')) {
         e.preventDefault();
         if (isAdminAuthenticated()) {
-          setViewMode(prev => prev === 'admin' ? 'store' : 'admin');
+          setViewMode(prev => (prev === 'admin' ? 'store' : 'admin'));
         } else {
           setIsAdminLoginOpen(true);
         }
@@ -171,7 +178,7 @@ export default function App() {
   }, []);
 
   // Cart operations
-  const handleAddToCart = (product: Product, variant: ProductVariant, quantity: number) => {
+  const handleAddToCart = useCallback((product: Product, variant: ProductVariant, quantity: number) => {
     setCart(prev => {
       const existingIndex = prev.findIndex(
         i => i.productId === product.id && i.variantId === variant.id
@@ -180,29 +187,29 @@ export default function App() {
 
       if (existingIndex >= 0) {
         const updated = [...prev];
-        updated[existingIndex].quantity = Math.min(
-          variant.stock, 
-          updated[existingIndex].quantity + quantity
-        );
+        updated[existingIndex] = {
+          ...updated[existingIndex],
+          quantity: Math.min(variant.stock, updated[existingIndex].quantity + quantity)
+        };
         return updated;
-      } else {
-        return [
-          ...prev,
-          {
-            productId: product.id,
-            variantId: variant.id,
-            variantName: variant.name,
-            quantity: Math.min(variant.stock, quantity),
-            unitPrice,
-            product
-          }
-        ];
       }
+
+      return [
+        ...prev,
+        {
+          productId: product.id,
+          variantId: variant.id,
+          variantName: variant.name,
+          quantity: Math.min(variant.stock, quantity),
+          unitPrice,
+          product
+        }
+      ];
     });
     setIsCartOpen(true);
-  };
+  }, []);
 
-  const handleQuickAdd = (product: Product) => {
+  const handleQuickAdd = useCallback((product: Product) => {
     const defaultVariant = product.variants[0] || {
       id: 'default',
       name: 'Standard Unit',
@@ -218,170 +225,157 @@ export default function App() {
       const unitPrice = (product.salePrice || product.basePrice) + defaultVariant.priceDiff;
 
       if (existingIndex >= 0) {
-        // Quick add defaults to exactly 1 quantity at a time
         const updated = [...prev];
-        updated[existingIndex].quantity = 1;
+        updated[existingIndex] = { ...updated[existingIndex], quantity: 1 };
         return updated;
-      } else {
-        return [
-          ...prev,
-          {
-            productId: product.id,
-            variantId: defaultVariant.id,
-            variantName: defaultVariant.name,
-            quantity: 1,
-            unitPrice,
-            product
-          }
-        ];
       }
+
+      return [
+        ...prev,
+        {
+          productId: product.id,
+          variantId: defaultVariant.id,
+          variantName: defaultVariant.name,
+          quantity: 1,
+          unitPrice,
+          product
+        }
+      ];
     });
     setIsCartOpen(true);
-  };
+  }, []);
 
-  const handleUpdateQuantity = (productId: string, variantId: string, quantity: number) => {
+  const handleRemoveItem = useCallback((productId: string, variantId: string) => {
+    setCart(prev => prev.filter(i => !(i.productId === productId && i.variantId === variantId)));
+  }, []);
+
+  const handleUpdateQuantity = useCallback((productId: string, variantId: string, quantity: number) => {
     if (quantity <= 0) {
       handleRemoveItem(productId, variantId);
       return;
     }
-    setCart(prev => 
-      prev.map(item => {
-        if (item.productId === productId && item.variantId === variantId) {
-          return { ...item, quantity };
-        }
-        return item;
-      })
+    setCart(prev =>
+      prev.map(item =>
+        item.productId === productId && item.variantId === variantId
+          ? { ...item, quantity }
+          : item
+      )
     );
-  };
+  }, [handleRemoveItem]);
 
-  const handleRemoveItem = (productId: string, variantId: string) => {
-    setCart(prev => prev.filter(i => !(i.productId === productId && i.variantId === variantId)));
-  };
-
-  const handleProceedToCheckout = (code: string, amount: number) => {
+  const handleProceedToCheckout = useCallback((code: string, amount: number) => {
     setAppliedDiscountCode(code);
     setAppliedDiscountAmount(amount);
     setIsCartOpen(false);
     setIsCheckoutOpen(true);
-  };
+  }, []);
 
-  const handleOrderSuccess = (order: Order) => {
+  const handleOrderSuccess = useCallback((order: Order) => {
     setIsCheckoutOpen(false);
     setCart([]);
     setAppliedDiscountCode('');
     setAppliedDiscountAmount(0);
     setSuccessOrder(order);
-  };
+  }, []);
 
-  // Switch to admin
-  const handleSwitchToAdmin = () => {
-    if (isAdminAuthenticated()) {
-      setViewMode('admin');
-    } else {
-      setIsAdminLoginOpen(true);
-    }
-  };
-
-  const handleAdminLoginSuccess = () => {
+  const handleAdminLoginSuccess = useCallback(() => {
     setIsAdmin(true);
     setIsAdminLoginOpen(false);
     setViewMode('admin');
     if (window.location.hash !== '#admin' && window.location.pathname !== '/admin') {
       window.history.pushState(null, '', '#admin');
     }
-  };
+  }, []);
 
-  const handleAdminLogout = () => {
+  const handleAdminLogout = useCallback(() => {
     setAdminAuthenticated(false);
     setIsAdmin(false);
     setViewMode('store');
-    if (window.location.hash === '#admin' || window.location.hash === '#/admin') {
-      window.history.pushState(null, '', window.location.pathname);
-    } else if (window.location.pathname === '/admin') {
-      window.history.pushState(null, '', '/');
-    }
-  };
+    clearAdminUrl();
+  }, []);
 
-  const handleBackToStore = () => {
+  const handleBackToStore = useCallback(() => {
     setViewMode('store');
-    if (window.location.hash === '#admin' || window.location.hash === '#/admin') {
-      window.history.pushState(null, '', window.location.pathname);
-    } else if (window.location.pathname === '/admin') {
-      window.history.pushState(null, '', '/');
-    }
-  };
+    clearAdminUrl();
+  }, []);
 
-  const handleScrollToSection = (sectionId: string) => {
+  const handleScrollToSection = useCallback((sectionId: string) => {
     if (viewMode === 'admin') {
       handleBackToStore();
       setTimeout(() => {
-        const el = document.getElementById(sectionId);
-        if (el) el.scrollIntoView({ behavior: 'smooth' });
+        document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth' });
       }, 100);
     } else {
-      const el = document.getElementById(sectionId);
-      if (el) el.scrollIntoView({ behavior: 'smooth' });
+      document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth' });
     }
-  };
+  }, [viewMode, handleBackToStore]);
 
   // Filter & sort active catalog items
-  const activeProducts = products.filter(p => p.status === 'active');
-  const filteredProducts = activeProducts.filter(p => {
-    const matchCat = selectedCategory === 'All Products' || p.category === selectedCategory;
-    const matchSearch = catalogSearch === '' || 
-      p.name.toLowerCase().includes(catalogSearch.toLowerCase()) ||
-      p.subtitle.toLowerCase().includes(catalogSearch.toLowerCase()) ||
-      p.origin.toLowerCase().includes(catalogSearch.toLowerCase());
-    return matchCat && matchSearch;
-  }).sort((a, b) => {
-    const priceA = a.salePrice || a.basePrice;
-    const priceB = b.salePrice || b.basePrice;
-    if (catalogSort === 'price-asc') return priceA - priceB;
-    if (catalogSort === 'price-desc') return priceB - priceA;
-    if (catalogSort === 'name') return a.name.localeCompare(b.name);
-    return (b.featured ? 1 : 0) - (a.featured ? 1 : 0);
-  });
+  const filteredProducts = useMemo(() => {
+    const query = catalogSearch.trim().toLowerCase();
+    return products
+      .filter(p => {
+        if (p.status !== 'active') return false;
+        const matchCat = selectedCategory === 'All Products' || p.category === selectedCategory;
+        const matchSearch =
+          query === '' ||
+          p.name.toLowerCase().includes(query) ||
+          p.subtitle.toLowerCase().includes(query) ||
+          p.origin.toLowerCase().includes(query);
+        return matchCat && matchSearch;
+      })
+      .sort((a, b) => {
+        const priceA = a.salePrice || a.basePrice;
+        const priceB = b.salePrice || b.basePrice;
+        if (catalogSort === 'price-asc') return priceA - priceB;
+        if (catalogSort === 'price-desc') return priceB - priceA;
+        if (catalogSort === 'name') return a.name.localeCompare(b.name);
+        return (b.featured ? 1 : 0) - (a.featured ? 1 : 0);
+      });
+  }, [products, selectedCategory, catalogSearch, catalogSort]);
 
   // Render Admin Mode if selected
   if (viewMode === 'admin' && isAdmin) {
     return (
-      <AdminLayout
-        products={products}
-        orders={orders}
-        customers={customers}
-        discounts={discounts}
-        faqs={faqs}
-        notifications={notifications}
-        settings={settings}
-        stockLogs={stockLogs}
-        onBackToStore={handleBackToStore}
-        onLogout={handleAdminLogout}
-        onSaveProduct={saveProduct}
-        onDeleteProduct={deleteProduct}
-        onAdjustStock={adjustStock}
-        onUpdateThreshold={(id, th) => {
-          const prod = products.find(p => p.id === id);
-          if (prod) {
-            saveProduct({ ...prod, lowStockThreshold: th });
-          }
-        }}
-        onUpdateOrderStatus={updateOrderStatus}
-        onSaveDiscount={saveDiscount}
-        onDeleteDiscount={deleteDiscount}
-        onSaveFAQ={saveFAQ}
-        onDeleteFAQ={deleteFAQ}
-        onSaveSettings={saveNotificationSettings}
-        onResetStore={resetStoreToDefaults}
-        onMarkNotificationRead={markNotificationRead}
-        onMarkAllNotificationsRead={markAllNotificationsRead}
-      />
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-[#F7F5F0] flex items-center justify-center text-xs text-[#1C3F30] tracking-widest uppercase">
+            Loading Admin Console...
+          </div>
+        }
+      >
+        <AdminLayout
+          products={products}
+          orders={orders}
+          customers={customers}
+          discounts={discounts}
+          faqs={faqs}
+          notifications={notifications}
+          settings={settings}
+          stockLogs={stockLogs}
+          onBackToStore={handleBackToStore}
+          onLogout={handleAdminLogout}
+          onSaveProduct={saveProduct}
+          onDeleteProduct={deleteProduct}
+          onAdjustStock={adjustStock}
+          onUpdateThreshold={updateLowStockThreshold}
+          onUpdateOrderStatus={updateOrderStatus}
+          onSaveDiscount={saveDiscount}
+          onDeleteDiscount={deleteDiscount}
+          onSaveFAQ={saveFAQ}
+          onDeleteFAQ={deleteFAQ}
+          onSaveSettings={saveNotificationSettings}
+          onResetStore={resetStoreToDefaults}
+          onMarkNotificationRead={markNotificationRead}
+          onMarkAllNotificationsRead={markAllNotificationsRead}
+        />
+      </Suspense>
     );
   }
 
   // Otherwise Render Customer Storefront
   return (
     <div className="min-h-screen bg-[#FBF9F5] text-[#1C1E1B] flex flex-col selection:bg-[#1C3F30] selection:text-[#FBF9F5]">
-      
       {/* Top Quiet Announcement Bar */}
       <aside aria-label="Announcement" className="bg-[#F4F1EA] text-[#4A4E46] px-4 py-2 text-center text-[10px] sm:text-[11px] tracking-[0.12em] sm:tracking-widest leading-relaxed uppercase border-b border-[#EAE6DF]/60">
         Complimentary delivery across Nepal on orders over Rs. 2,500
@@ -391,7 +385,6 @@ export default function App() {
       <Navbar
         cart={cart}
         onOpenCart={() => setIsCartOpen(true)}
-        onOpenTracker={() => setIsTrackerOpen(true)}
         onOpenContact={() => setIsContactOpen(true)}
         onScrollToSection={handleScrollToSection}
       />
@@ -405,7 +398,6 @@ export default function App() {
 
         {/* Featured Products Catalog Section */}
         <section id="products" className="py-16 sm:py-20 lg:py-24 max-w-6xl mx-auto px-5 sm:px-6 lg:px-8 space-y-8 sm:space-y-10 lg:space-y-12">
-          
           {/* Section Header */}
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-5 sm:gap-6 border-b border-[#EAE6DF]/80 pb-5 sm:pb-6">
             <div className="space-y-1.5">
@@ -459,7 +451,7 @@ export default function App() {
             ))}
           </div>
 
-          {/* Product Grid: Spacious 3-column desktop */}
+          {/* Product Grid */}
           {filteredProducts.length === 0 ? (
             <div className="text-center py-20 space-y-3">
               <p className="font-serif text-xl text-[#1C3F30]">No botanicals matched your search</p>
@@ -479,13 +471,12 @@ export default function App() {
                 <ProductCard
                   key={product.id}
                   product={product}
-                  onSelect={(p) => setSelectedProduct(p)}
+                  onSelect={(p) => setSelectedProductId(p.id)}
                   onQuickAdd={handleQuickAdd}
                 />
               ))}
             </div>
           )}
-
         </section>
 
         {/* Philosophy & Provenance Section */}
@@ -501,7 +492,6 @@ export default function App() {
       {/* Footer */}
       <Footer
         onScrollToSection={handleScrollToSection}
-        onOpenTracker={() => setIsTrackerOpen(true)}
         onOpenContact={() => setIsContactOpen(true)}
       />
 
@@ -518,10 +508,8 @@ export default function App() {
       {/* Product Detail PDP Modal */}
       <ProductDetailModal
         product={selectedProduct}
-        onClose={() => setSelectedProduct(null)}
-        onAddToCart={(prod, variant, qty) => {
-          handleAddToCart(prod, variant, qty);
-        }}
+        onClose={() => setSelectedProductId(null)}
+        onAddToCart={handleAddToCart}
       />
 
       {/* Checkout Modal */}
@@ -561,20 +549,19 @@ export default function App() {
         onClose={() => setIsContactOpen(false)}
       />
 
-      {/* Admin Authorization Passcode Modal */}
-      <AdminLoginModal
-        isOpen={isAdminLoginOpen}
-        onClose={() => {
-          setIsAdminLoginOpen(false);
-          if (window.location.hash === '#admin' || window.location.hash === '#/admin') {
-            window.history.pushState(null, '', window.location.pathname);
-          } else if (window.location.pathname === '/admin') {
-            window.history.pushState(null, '', '/');
-          }
-        }}
-        onLoginSuccess={handleAdminLoginSuccess}
-      />
-
+      {/* Admin Authorization Passcode Modal (lazy-loaded) */}
+      {isAdminLoginOpen && (
+        <Suspense fallback={null}>
+          <AdminLoginModal
+            isOpen={isAdminLoginOpen}
+            onClose={() => {
+              setIsAdminLoginOpen(false);
+              clearAdminUrl();
+            }}
+            onLoginSuccess={handleAdminLoginSuccess}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

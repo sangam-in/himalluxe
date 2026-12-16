@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Tag, Plus, Edit, Trash2, Check, X, Percent, Banknote } from 'lucide-react';
+import { Plus, Edit, Trash2, X } from 'lucide-react';
 import { Discount } from '../../types';
+import { useEscapeKey } from '../../utils/useEscapeKey';
 
 interface AdminDiscountsProps {
   discounts: Discount[];
@@ -15,6 +16,8 @@ export const AdminDiscounts: React.FC<AdminDiscountsProps> = ({
 }) => {
   const [isEditing, setIsEditing] = useState(false);
   const [currentDiscount, setCurrentDiscount] = useState<Discount | null>(null);
+
+  useEscapeKey(isEditing, () => setIsEditing(false));
 
   const handleStartCreate = () => {
     const newD: Discount = {
@@ -144,7 +147,10 @@ export const AdminDiscounts: React.FC<AdminDiscountsProps> = ({
 
       {/* Edit / Create Modal */}
       {isEditing && currentDiscount && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setIsEditing(false)}
+        >
           <div 
             className="bg-[#FBF9F5] w-full max-w-md rounded-2xl border border-[#EAE6DF] shadow-2xl overflow-hidden p-6 space-y-5"
             onClick={(e) => e.stopPropagation()}

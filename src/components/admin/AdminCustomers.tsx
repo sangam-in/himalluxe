@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Search, Users, ShoppingBag, Eye, X, Phone, Mail, MapPin } from 'lucide-react';
+import { Search, Eye, X } from 'lucide-react';
 import { Customer, Order } from '../../types';
+import { useEscapeKey } from '../../utils/useEscapeKey';
 
 interface AdminCustomersProps {
   customers: Customer[];
@@ -10,6 +11,8 @@ interface AdminCustomersProps {
 export const AdminCustomers: React.FC<AdminCustomersProps> = ({ customers, orders }) => {
   const [search, setSearch] = useState('');
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
+
+  useEscapeKey(Boolean(selectedCustomer), () => setSelectedCustomer(null));
 
   const filteredCustomers = customers.filter(c => 
     c.name.toLowerCase().includes(search.toLowerCase()) ||
@@ -114,7 +117,10 @@ export const AdminCustomers: React.FC<AdminCustomersProps> = ({ customers, order
 
       {/* Customer Detail Drawer */}
       {selectedCustomer && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setSelectedCustomer(null)}
+        >
           <div 
             className="bg-[#FBF9F5] w-full max-w-2xl rounded-2xl border border-[#EAE6DF] shadow-2xl overflow-hidden p-6 sm:p-8 space-y-6"
             onClick={(e) => e.stopPropagation()}

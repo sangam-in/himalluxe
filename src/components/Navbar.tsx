@@ -1,12 +1,11 @@
 import React, { useState } from 'react';
-import { ShoppingBag, ShieldCheck, Menu, X } from 'lucide-react';
+import { ShoppingBag, Menu, X } from 'lucide-react';
 import { CartItem } from '../types';
 import logo from '../assets/images/himalluxe_logo.png';
 
 interface NavbarProps {
   cart: CartItem[];
   onOpenCart: () => void;
-  onOpenTracker: () => void;
   onOpenContact: () => void;
   onScrollToSection: (sectionId: string) => void;
 }
@@ -14,7 +13,6 @@ interface NavbarProps {
 export const Navbar: React.FC<NavbarProps> = ({
   cart,
   onOpenCart,
-  onOpenTracker,
   onOpenContact,
   onScrollToSection
 }) => {

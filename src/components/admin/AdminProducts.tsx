@@ -4,26 +4,23 @@ import {
   Search, 
   Edit, 
   Trash2, 
-  Check, 
   X, 
   AlertTriangle, 
-  Layers,
   UploadCloud,
   CheckCircle2,
   Loader2,
   Cloud,
-  Sparkles,
   Star
 } from 'lucide-react';
-import { Product, ProductVariant, ProductCategory, ProductFilterCategory, PRODUCT_CATEGORIES } from '../../types';
+import { Product, ProductCategory, ProductFilterCategory, PRODUCT_CATEGORIES } from '../../types';
 import { uploadImageToCloudinary } from '../../services/api';
-import { DEFAULT_PRODUCT_IMAGE, getProductImages, resolveImageUrl } from '../../services/images';
+import { DEFAULT_PRODUCT_IMAGE, getProductImages, handleProductImageError, resolveImageUrl } from '../../services/images';
+import { useEscapeKey } from '../../utils/useEscapeKey';
 
 interface AdminProductsProps {
   products: Product[];
   onSaveProduct: (product: Product) => void;
   onDeleteProduct: (id: string) => void;
-  onSelectProductForEdit?: (product: Product) => void;
 }
 
 const CATEGORIES: ProductCategory[] = [...PRODUCT_CATEGORIES];
@@ -57,6 +54,8 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [imageUrlDraft, setImageUrlDraft] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEscapeKey(isEditing, () => setIsEditing(false));
 
   const filteredProducts = products.filter(p => {
     const matchCat = selectedCategory === 'All Products' || p.category === selectedCategory;
@@ -97,7 +96,7 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
   };
 
   const handleStartEdit = (prod: Product) => {
-    setEditProduct(JSON.parse(JSON.stringify(prod)));
+    setEditProduct(structuredClone(prod));
     setImageUrlDraft('');
     setUploadMessage(null);
     setUploadError(null);
@@ -282,11 +281,10 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
                             <img
                               src={resolveImageUrl(p.image)}
                               alt={p.name}
+                              loading="lazy"
+                              decoding="async"
                               referrerPolicy="no-referrer"
-                              onError={(e) => {
-                                e.currentTarget.onerror = null;
-                                e.currentTarget.src = resolveImageUrl(DEFAULT_PRODUCT_IMAGE);
-                              }}
+                              onError={handleProductImageError}
                               className="w-10 h-10 rounded-lg object-cover bg-[#F7F5F0] border border-[#EAE6DF]"
                             />
                             {p.image?.includes('cloudinary') && (
@@ -324,7 +322,7 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
                           {p.stock} units
                         </span>
                         {isLow && (
-                          <span className="text-[10px] text-red-600 block flex items-center gap-1">
+                          <span className="text-[10px] text-red-600 flex items-center gap-1">
                             <AlertTriangle className="w-3 h-3" /> Low Stock
                           </span>
                         )}
@@ -569,11 +567,10 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
                           <img
                             src={resolveImageUrl(image)}
                             alt={`${editProduct.name || 'Product'} gallery image ${index + 1}`}
+                            loading="lazy"
+                            decoding="async"
                             referrerPolicy="no-referrer"
-                            onError={(e) => {
-                              e.currentTarget.onerror = null;
-                              e.currentTarget.src = resolveImageUrl(DEFAULT_PRODUCT_IMAGE);
-                            }}
+                            onError={handleProductImageError}
                             className="w-full h-full object-cover"
                           />
                           <button
@@ -605,12 +602,12 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
                     <label className="block text-[10px] text-[#7A8074] uppercase tracking-wider mb-1">
                       Add image URL / Cloudinary CDN path
                     </label>
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-wrap sm:flex-nowrap gap-2">
                       <input
                         type="text"
                         value={imageUrlDraft}
                         onChange={(e) => setImageUrlDraft(e.target.value)}
-                        className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#EAE6DF] rounded-lg focus:outline-none focus:border-[#1C3F30] font-mono"
+                        className="flex-1 min-w-0 px-2.5 py-1.5 text-xs bg-white border border-[#EAE6DF] rounded-lg focus:outline-none focus:border-[#1C3F30] font-mono"
                         placeholder="https://res.cloudinary.com/..."
                       />
                       <button
@@ -660,10 +657,9 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
                         <img 
                           src={resolveImageUrl(item.img)}
                           alt={item.name} 
-                          onError={(e) => {
-                            e.currentTarget.onerror = null;
-                            e.currentTarget.src = resolveImageUrl(DEFAULT_PRODUCT_IMAGE);
-                          }}
+                          loading="lazy"
+                          decoding="async"
+                          onError={handleProductImageError}
                           className="w-full h-full object-cover" 
                         />
                       </button>

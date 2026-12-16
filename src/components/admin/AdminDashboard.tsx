@@ -5,13 +5,11 @@ import {
   AlertTriangle, 
   ShoppingBag, 
   ArrowRight, 
-  CheckCircle2, 
-  Clock, 
   Users,
-  Eye,
   Plus
 } from 'lucide-react';
 import { Product, Order, Customer, NotificationLog, OrderStatus } from '../../types';
+import { getOrderStatusBadgeClass } from '../../utils/orderStatus';
 
 interface AdminDashboardProps {
   products: Product[];
@@ -171,13 +169,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       {order.paymentMethod.replace(/_/g, ' ')}
                     </td>
                     <td className="py-3 px-3">
-                      <span className={`px-2 py-0.5 rounded text-[11px] font-semibold uppercase tracking-wider ${
-                        order.status === 'Delivered'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : order.status === 'Cancelled'
-                          ? 'bg-red-100 text-red-800'
-                          : 'bg-amber-100 text-amber-900'
-                      }`}>
+                      <span className={`px-2 py-0.5 rounded text-[11px] font-semibold uppercase tracking-wider ${getOrderStatusBadgeClass(order.status)}`}>
                         {order.status}
                       </span>
                     </td>

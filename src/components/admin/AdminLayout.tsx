@@ -10,8 +10,6 @@ import {
   Settings, 
   LogOut, 
   ArrowLeft,
-  ShieldCheck,
-  Bell,
   Database,
   Cloud
 } from 'lucide-react';

@@ -2,13 +2,11 @@ import React from 'react';
 
 interface FooterProps {
   onScrollToSection: (sectionId: string) => void;
-  onOpenTracker: () => void;
   onOpenContact: () => void;
 }
 
 export const Footer: React.FC<FooterProps> = ({
   onScrollToSection,
-  onOpenTracker,
   onOpenContact
 }) => {
   return (

@@ -1,30 +1,61 @@
 import express from 'express';
-import type { Request, Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import dotenv from 'dotenv';
 import { createServer as createHttpServer } from 'node:http';
-import path from 'path';
-import { fileURLToPath } from 'url';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { MongoClient } from 'mongodb';
-import type { Db, Collection } from 'mongodb';
+import type { Db } from 'mongodb';
 import { v2 as cloudinary } from 'cloudinary';
-import { createServer as createViteServer } from 'vite';
+import {
+  INITIAL_PRODUCTS,
+  INITIAL_ORDERS,
+  INITIAL_STOCK_ADJUSTMENTS,
+  INITIAL_DISCOUNTS,
+  PREVIOUS_DEFAULT_PRODUCT_PRICES
+} from './src/services/initialData.ts';
+import type { OrderStatus } from './src/types/index.ts';
 
-// Load environment variables
 dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-
 const PORT = parseInt(process.env.PORT || '3000', 10);
+const LOCAL_FALLBACK_MONGO_URI = 'mongodb://localhost:27017/himalluxe';
+const PRODUCT_CATALOG_REVISION = 'product-prices-v2';
+const VALID_ORDER_STATUSES: ReadonlySet<OrderStatus> = new Set([
+  'Pending',
+  'Confirmed',
+  'Processing',
+  'Out for Delivery',
+  'Delivered',
+  'Cancelled'
+]);
 
-// Configure Cloudinary
-const isCloudinaryConfigured = Boolean(
-  process.env.CLOUDINARY_CLOUD_NAME && 
-  process.env.CLOUDINARY_API_KEY && 
-  process.env.CLOUDINARY_API_SECRET
-);
+const CLOUDINARY_PLACEHOLDERS = new Set([
+  'your_cloud_name',
+  'your_api_key',
+  'your_api_secret',
+  'YOUR_CLOUD_NAME',
+  'YOUR_CLOUDINARY_API_KEY',
+  'YOUR_CLOUDINARY_API_SECRET'
+]);
 
-if (isCloudinaryConfigured) {
+function hasConfiguredCloudinary(): boolean {
+  const name = process.env.CLOUDINARY_CLOUD_NAME?.trim();
+  const key = process.env.CLOUDINARY_API_KEY?.trim();
+  const secret = process.env.CLOUDINARY_API_SECRET?.trim();
+  return Boolean(
+    name &&
+    key &&
+    secret &&
+    !CLOUDINARY_PLACEHOLDERS.has(name) &&
+    !CLOUDINARY_PLACEHOLDERS.has(key) &&
+    !CLOUDINARY_PLACEHOLDERS.has(secret)
+  );
+}
+
+if (hasConfiguredCloudinary()) {
   cloudinary.config({
     cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
     api_key: process.env.CLOUDINARY_API_KEY,
@@ -33,7 +64,7 @@ if (isCloudinaryConfigured) {
   });
   console.log(`[Cloudinary] Configured for cloud: ${process.env.CLOUDINARY_CLOUD_NAME}`);
 } else {
-  console.log('[Cloudinary] Notice: CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET are not yet set in environment.');
+  console.log('[Cloudinary] Not configured; local image fallback active.');
 }
 
 // ----------------- MONGODB CONNECTION & MANAGER -----------------
@@ -41,91 +72,107 @@ let mongoClient: MongoClient | null = null;
 let mongoDb: Db | null = null;
 let isMongoConnecting = false;
 let mongoConnectionError: string | null = null;
-const PRODUCT_CATALOG_REVISION = 'product-assets-v1';
+let activeMongoUri: string | undefined;
 
-// Initial Fallback / Seed Catalog Data (Authentic Himalayan Collection)
-import { 
-  INITIAL_PRODUCTS, 
-  INITIAL_ORDERS, 
-  INITIAL_STOCK_ADJUSTMENTS, 
-  INITIAL_DISCOUNTS, 
-  INITIAL_NOTIFICATIONS 
-} from './src/services/initialData.ts';
-
-// In-Memory state mirroring for resilience and instant responsiveness
-let localProducts = [...INITIAL_PRODUCTS];
-let localOrders = [...INITIAL_ORDERS];
-let localStockAdjustments = [...INITIAL_STOCK_ADJUSTMENTS];
-let localDiscounts = [...INITIAL_DISCOUNTS];
-let localNotifications = [...INITIAL_NOTIFICATIONS];
+// Deep-cloned in-memory fallback state so INITIAL_* seeds are never mutated
+let localProducts = structuredClone(INITIAL_PRODUCTS);
+let localOrders = structuredClone(INITIAL_ORDERS);
+let localStockAdjustments = structuredClone(INITIAL_STOCK_ADJUSTMENTS);
 
 function cleanMongoUri(raw?: string): string | undefined {
   if (!raw) return undefined;
   let cleaned = raw.trim();
-  // Strip accidental key name prefixes if pasted with variable name
   cleaned = cleaned.replace(/^MONGODB_URI[:=\s]+/i, '');
-  // Strip surrounding quotes
   cleaned = cleaned.replace(/^['"](.*)['"]$/, '$1').trim();
-  return cleaned;
+  return cleaned || undefined;
 }
 
-async function initMongoDB(uri?: string) {
-  let connectionUri = cleanMongoUri(uri || process.env.MONGODB_URI);
-  // Fallback to local MongoDB if not provided
-  if (!connectionUri) {
-    connectionUri = 'mongodb://localhost:27017/himalluxe';
-    console.log('[MongoDB] No MONGODB_URI provided, falling back to local MongoDB:', connectionUri);
+function parseMongoConnectionInfo(rawUri?: string): { maskedUri?: string; host?: string; label: string } {
+  if (!rawUri) return { label: 'MongoDB' };
+  const maskedUri = rawUri.replace(/:([^@/:]+)@/, ':****@');
+  const isLocal = /^mongodb:\/\/(localhost|127\.0\.0\.1|\[::1\])/i.test(rawUri);
+  let host: string | undefined;
+  try {
+    const normalized = rawUri.replace(/^mongodb(\+srv)?:\/\//i, 'http://');
+    host = new URL(normalized).host || undefined;
+  } catch {
+    host = rawUri.includes('@') ? rawUri.split('@')[1]?.split('/')[0] : undefined;
   }
-  if (!connectionUri) {
-    mongoConnectionError = 'MONGODB_URI not provided. Add MONGODB_URI in your environment or Admin settings.';
-    console.log(`[MongoDB] ${mongoConnectionError}`);
-    return false;
-  }
+  return {
+    maskedUri,
+    host,
+    label: isLocal ? 'Local MongoDB' : 'MongoDB Atlas'
+  };
+}
+
+function stripMongoFields<T = Record<string, any>>(doc: Record<string, any>): T {
+  const { _id, _syncedAt, _catalogRevision, _updatedAt, ...rest } = doc;
+  return rest as T;
+}
+
+async function ensureMongoIndexes(db: Db) {
+  const indexTasks = [
+    db.collection('products').createIndex({ id: 1 }, { unique: true }),
+    db.collection('orders').createIndex({ id: 1 }, { unique: true }),
+    db.collection('orders').createIndex({ date: -1 }),
+    db.collection('stock_adjustments').createIndex({ id: 1 }, { unique: true }),
+    db.collection('stock_adjustments').createIndex({ timestamp: -1 }),
+    db.collection('discounts').createIndex({ id: 1 }, { unique: true })
+  ];
+  await Promise.allSettled(indexTasks);
+}
+
+async function initMongoDB(uri?: string): Promise<boolean> {
+  const connectionUri = cleanMongoUri(uri || process.env.MONGODB_URI) || LOCAL_FALLBACK_MONGO_URI;
+  const info = parseMongoConnectionInfo(connectionUri);
 
   try {
     isMongoConnecting = true;
     mongoConnectionError = null;
 
     if (mongoClient) {
-      try {
-        await mongoClient.close();
-      } catch (e) {
-        // ignore
-      }
+      await mongoClient.close().catch(() => {});
+      mongoClient = null;
+      mongoDb = null;
     }
 
-    console.log('[MongoDB] Connecting to MongoDB Atlas...');
-    mongoClient = new MongoClient(connectionUri, {
+    console.log(`[MongoDB] Connecting to ${info.label}...`);
+    const nextClient = new MongoClient(connectionUri, {
       serverSelectionTimeoutMS: 8000,
       connectTimeoutMS: 10000,
       maxPoolSize: 10
     });
 
-    await mongoClient.connect();
-    mongoDb = mongoClient.db();
-    
-    // Ping to verify
-    await mongoDb.command({ ping: 1 });
+    await nextClient.connect();
+    const nextDb = nextClient.db();
+    await nextDb.command({ ping: 1 });
+
+    mongoClient = nextClient;
+    mongoDb = nextDb;
+    activeMongoUri = connectionUri;
     console.log(`[MongoDB] Connected successfully to database: ${mongoDb.databaseName}`);
 
-    // Auto-seed collections if empty
+    await ensureMongoIndexes(mongoDb);
     await seedMongoIfEmpty();
     await synchronizeProductCatalog();
-
-    // Pull initial synced products from MongoDB to local memory
     await pullFromMongo();
 
     isMongoConnecting = false;
     return true;
   } catch (err: any) {
     isMongoConnecting = false;
-    const rawMsg = err?.message || 'Failed to connect to MongoDB Atlas';
-    if (rawMsg.includes('SSL alert number 80') || rawMsg.includes('alert internal error') || rawMsg.includes('ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR')) {
-      mongoConnectionError = 'IP Access Denied (SSL Alert 80): In MongoDB Atlas -> Network Access, add IP Address 0.0.0.0/0 (Allow Access from Anywhere) to permit cloud connections.';
+    const rawMsg = err?.message || `Failed to connect to ${info.label}`;
+    if (
+      rawMsg.includes('SSL alert number 80') ||
+      rawMsg.includes('alert internal error') ||
+      rawMsg.includes('ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR')
+    ) {
+      mongoConnectionError =
+        'IP Access Denied (SSL Alert 80): In MongoDB Atlas -> Network Access, add IP Address 0.0.0.0/0 (Allow Access from Anywhere) to permit cloud connections.';
     } else {
       mongoConnectionError = rawMsg;
     }
-    console.log(`[MongoDB] Atlas notice: ${mongoConnectionError}`);
+    console.log(`[MongoDB] Connection notice: ${mongoConnectionError}`);
     return false;
   }
 }
@@ -133,42 +180,23 @@ async function initMongoDB(uri?: string) {
 async function seedMongoIfEmpty() {
   if (!mongoDb) return;
   try {
-    const productsColl = mongoDb.collection('products');
-    const count = await productsColl.countDocuments();
-    if (count === 0) {
-      console.log('[MongoDB] Seeding initial Himalayan products to MongoDB Atlas...');
-      await productsColl.insertMany(INITIAL_PRODUCTS.map(p => ({
-        ...p,
-        _syncedAt: new Date().toISOString()
-      })));
-    }
+    const now = new Date().toISOString();
+    const collections = [
+      { name: 'products', data: INITIAL_PRODUCTS },
+      { name: 'orders', data: INITIAL_ORDERS },
+      { name: 'stock_adjustments', data: INITIAL_STOCK_ADJUSTMENTS },
+      { name: 'discounts', data: INITIAL_DISCOUNTS }
+    ] as const;
 
-    const ordersColl = mongoDb.collection('orders');
-    const ordersCount = await ordersColl.countDocuments();
-    if (ordersCount === 0) {
-      await ordersColl.insertMany(INITIAL_ORDERS.map(o => ({
-        ...o,
-        _syncedAt: new Date().toISOString()
-      })));
-    }
-
-    const stockColl = mongoDb.collection('stock_adjustments');
-    const stockCount = await stockColl.countDocuments();
-    if (stockCount === 0) {
-      await stockColl.insertMany(INITIAL_STOCK_ADJUSTMENTS.map(s => ({
-        ...s,
-        _syncedAt: new Date().toISOString()
-      })));
-    }
-
-    const discountColl = mongoDb.collection('discounts');
-    const discCount = await discountColl.countDocuments();
-    if (discCount === 0) {
-      await discountColl.insertMany(INITIAL_DISCOUNTS.map(d => ({
-        ...d,
-        _syncedAt: new Date().toISOString()
-      })));
-    }
+    await Promise.all(
+      collections.map(async ({ name, data }) => {
+        const coll = mongoDb!.collection(name);
+        if ((await coll.countDocuments()) === 0 && data.length > 0) {
+          console.log(`[MongoDB] Seeding initial ${name}...`);
+          await coll.insertMany(data.map((item) => ({ ...item, _syncedAt: now })));
+        }
+      })
+    );
   } catch (seedErr) {
     console.warn('[MongoDB] Seeding check error:', seedErr);
   }
@@ -178,16 +206,29 @@ async function synchronizeProductCatalog() {
   if (!mongoDb) return;
 
   const productsColl = mongoDb.collection('products');
+  const existingDocs = await productsColl
+    .find(
+      { id: { $in: INITIAL_PRODUCTS.map((p) => p.id) } },
+      { projection: { id: 1, _catalogRevision: 1, image: 1, images: 1, basePrice: 1, salePrice: 1 } }
+    )
+    .toArray();
+  const existingMap = new Map(existingDocs.map((doc: any) => [doc.id, doc]));
+
   for (const product of INITIAL_PRODUCTS) {
-    const existing = await productsColl.findOne(
-      { id: product.id },
-      { projection: { _catalogRevision: 1, image: 1, images: 1 } }
-    );
+    const existing = existingMap.get(product.id);
     if (
-      existing?._catalogRevision === PRODUCT_CATALOG_REVISION
-      && Array.isArray(existing.images)
-      && existing.images.length > 0
-    ) continue;
+      existing?._catalogRevision === PRODUCT_CATALOG_REVISION &&
+      Array.isArray(existing.images) &&
+      existing.images.length > 0
+    ) {
+      continue;
+    }
+
+    const previousDefaultPrices = PREVIOUS_DEFAULT_PRODUCT_PRICES[product.id];
+    const hasPreviousDefaultPrices =
+      previousDefaultPrices &&
+      existing?.basePrice === previousDefaultPrices.basePrice &&
+      existing?.salePrice === previousDefaultPrices.salePrice;
 
     const updateFields = {
       name: product.name,
@@ -197,12 +238,20 @@ async function synchronizeProductCatalog() {
       image: existing?.image || product.image,
       images: existing?.images?.length
         ? existing.images
-        : product.images?.length ? product.images : [product.image],
+        : product.images?.length
+          ? product.images
+          : [product.image],
       origin: product.origin,
       benefits: product.benefits,
       ritual: product.ritual,
       ingredients: product.ingredients,
       labTested: product.labTested,
+      ...(hasPreviousDefaultPrices
+        ? {
+            basePrice: product.basePrice,
+            ...(product.salePrice !== undefined ? { salePrice: product.salePrice } : {})
+          }
+        : {}),
       _catalogRevision: PRODUCT_CATALOG_REVISION,
       _updatedAt: new Date().toISOString()
     };
@@ -212,13 +261,15 @@ async function synchronizeProductCatalog() {
       $unset: {
         altitude: '',
         purityGrade: '',
-        harvestSeason: ''
+        harvestSeason: '',
+        ...(hasPreviousDefaultPrices && product.salePrice === undefined ? { salePrice: '' } : {})
       }
     };
 
-    const picturedSizeVariant = product.id === 'prod-pollen-03'
-      ? product.variants.find(variant => variant.id === 'var-pol-150g')
-      : undefined;
+    const picturedSizeVariant =
+      product.id === 'prod-pollen-03'
+        ? product.variants.find((variant) => variant.id === 'var-pol-150g')
+        : undefined;
 
     if (picturedSizeVariant) {
       await productsColl.updateOne(
@@ -246,52 +297,57 @@ async function synchronizeProductCatalog() {
 async function pullFromMongo() {
   if (!mongoDb) return;
   try {
-    const prods = await mongoDb.collection('products').find({}).toArray();
+    const [prods, ords, logs] = await Promise.all([
+      mongoDb.collection('products').find({}).toArray(),
+      mongoDb.collection('orders').find({}).sort({ date: -1 }).toArray(),
+      mongoDb.collection('stock_adjustments').find({}).sort({ timestamp: -1 }).toArray()
+    ]);
+
     if (prods.length > 0) {
-      localProducts = prods.map((doc: any) => {
-        const { _id, _syncedAt, _catalogRevision, ...prod } = doc;
-        return prod;
-      });
+      localProducts = prods.map((doc: any) => stripMongoFields(doc));
     }
-
-    const ords = await mongoDb.collection('orders').find({}).toArray();
     if (ords.length > 0) {
-      localOrders = ords.map((doc: any) => {
-        const { _id, _syncedAt, ...ord } = doc;
-        return ord;
-      });
+      localOrders = ords.map((doc: any) => stripMongoFields(doc));
     }
-
-    const logs = await mongoDb.collection('stock_adjustments').find({}).sort({ timestamp: -1 }).toArray();
     if (logs.length > 0) {
-      localStockAdjustments = logs.map((doc: any) => {
-        const { _id, _syncedAt, ...log } = doc;
-        return log;
-      });
+      localStockAdjustments = logs.map((doc: any) => stripMongoFields(doc));
     }
   } catch (err) {
     console.warn('[MongoDB] Pull data error:', err);
   }
 }
 
+function generateOrderId(): string {
+  const randomSuffix = Math.floor(1000 + Math.random() * 9000);
+  return `HL-${new Date().getFullYear()}-${randomSuffix}`;
+}
+
 // ----------------- EXPRESS APPLICATION SETUP -----------------
-async function createServer() {
+async function createAppServer() {
   const app = express();
   const httpServer = createHttpServer(app);
 
-  // Allow larger payload for high-res images to Cloudinary
-  app.use(express.json({ limit: '50mb' }));
-  app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+  app.disable('x-powered-by');
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
 
-  // Auto-attempt MongoDB connection on startup if env var exists
+  // Allow larger payloads only on the image upload route; keep standard routes lean
+  app.use('/api/upload-image', express.json({ limit: '15mb' }));
+  app.use(express.json({ limit: '1mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+
   initMongoDB().catch(() => {});
 
   // ----------------- API ENDPOINTS -----------------
 
   // 1. Health & Connection Status
-  app.get('/api/status', async (req: Request, res: Response) => {
+  app.get('/api/status', async (_req: Request, res: Response) => {
     let mongoConnected = false;
-    let counts = {
+    const counts = {
       products: localProducts.length,
       orders: localOrders.length,
       stockLogs: localStockAdjustments.length
@@ -301,38 +357,43 @@ async function createServer() {
       try {
         await mongoDb.command({ ping: 1 });
         mongoConnected = true;
-        counts.products = await mongoDb.collection('products').countDocuments();
-        counts.orders = await mongoDb.collection('orders').countDocuments();
-        counts.stockLogs = await mongoDb.collection('stock_adjustments').countDocuments();
+        const [productsCount, ordersCount, stockLogsCount] = await Promise.all([
+          mongoDb.collection('products').countDocuments(),
+          mongoDb.collection('orders').countDocuments(),
+          mongoDb.collection('stock_adjustments').countDocuments()
+        ]);
+        counts.products = productsCount;
+        counts.orders = ordersCount;
+        counts.stockLogs = stockLogsCount;
       } catch (e: any) {
         mongoConnected = false;
         mongoConnectionError = e?.message || 'Ping failed';
       }
     }
 
-    const rawUri = cleanMongoUri(process.env.MONGODB_URI);
-    const maskedUri = rawUri ? rawUri.replace(/:([^@/:]+)@/, ':****@') : undefined;
-    const hostName = rawUri && rawUri.includes('@') ? rawUri.split('@')[1]?.split('/')[0] : undefined;
+    const effectiveUri = activeMongoUri || cleanMongoUri(process.env.MONGODB_URI) || LOCAL_FALLBACK_MONGO_URI;
+    const uriInfo = parseMongoConnectionInfo(effectiveUri);
+    const cloudinaryConfigured = hasConfiguredCloudinary();
 
     res.json({
       status: 'ok',
       mongodb: {
         connected: mongoConnected,
-        state: mongoConnected ? 'connected' : isMongoConnecting ? 'connecting' : rawUri ? 'disconnected' : 'not_configured',
+        state: mongoConnected ? 'connected' : isMongoConnecting ? 'connecting' : 'disconnected',
         database: mongoDb?.databaseName || undefined,
-        host: hostName,
-        activeUriMasked: maskedUri,
+        host: uriInfo.host,
+        activeUriMasked: uriInfo.maskedUri,
         productsCount: counts.products,
         ordersCount: counts.orders,
         stockLogsCount: counts.stockLogs,
-        message: mongoConnected 
-          ? `Connected to MongoDB Atlas (${mongoDb?.databaseName})` 
-          : (mongoConnectionError || 'MongoDB URI not configured')
+        message: mongoConnected
+          ? `Connected to ${uriInfo.label} (${mongoDb?.databaseName})`
+          : (mongoConnectionError || 'MongoDB disconnected')
       },
       cloudinary: {
-        configured: Boolean(process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET),
-        cloudName: process.env.CLOUDINARY_CLOUD_NAME || undefined,
-        message: Boolean(process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET)
+        configured: cloudinaryConfigured,
+        cloudName: cloudinaryConfigured ? process.env.CLOUDINARY_CLOUD_NAME : undefined,
+        message: cloudinaryConfigured
           ? `Cloudinary active for cloud: ${process.env.CLOUDINARY_CLOUD_NAME}`
           : 'CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, or CLOUDINARY_API_SECRET not set in environment.'
       }
@@ -340,14 +401,15 @@ async function createServer() {
   });
 
   // Reconnect to MongoDB
-  app.post('/api/reconnect-mongodb', async (req: Request, res: Response) => {
+  app.post('/api/reconnect-mongodb', async (_req: Request, res: Response) => {
     try {
       const success = await initMongoDB();
+      const info = parseMongoConnectionInfo(activeMongoUri || cleanMongoUri(process.env.MONGODB_URI));
       return res.json({
         success,
-        message: success 
-          ? `Successfully reconnected to MongoDB Atlas (${mongoDb?.databaseName})` 
-          : (mongoConnectionError || 'Could not connect to MongoDB Atlas')
+        message: success
+          ? `Successfully reconnected to ${info.label} (${mongoDb?.databaseName})`
+          : (mongoConnectionError || 'Could not connect to MongoDB')
       });
     } catch (err: any) {
       return res.status(500).json({
@@ -360,32 +422,36 @@ async function createServer() {
   // 2. Direct Cloudinary Image Upload
   app.post('/api/upload-image', async (req: Request, res: Response) => {
     try {
-      const { image, folder } = req.body;
-      if (!image) {
+      const { image, folder } = req.body ?? {};
+      if (typeof image !== 'string' || !image.trim()) {
         return res.status(400).json({ error: 'Image data is required (base64 Data URL or remote URL)' });
       }
+      if (!/^(data:image\/[a-zA-Z0-9+.-]+;base64,|https?:\/\/)/i.test(image.trim())) {
+        return res.status(400).json({ error: 'Unsupported image format. Provide a base64 image Data URL or HTTP(S) URL.' });
+      }
 
-      // Check if Cloudinary is configured
-      if (!process.env.CLOUDINARY_CLOUD_NAME || !process.env.CLOUDINARY_API_KEY || !process.env.CLOUDINARY_API_SECRET) {
-        // Return clear diagnostic response with fallback data URL so UI doesn't break
+      if (!hasConfiguredCloudinary()) {
         return res.status(200).json({
           success: true,
-          url: image, // Use image directly as fallback
+          url: image,
           fallback: true,
-          message: 'Cloudinary environment variables not detected. Saved image directly. Add CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET to enable Cloudinary CDN.'
+          message:
+            'Cloudinary environment variables not detected. Saved image directly. Add CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET to enable Cloudinary CDN.'
         });
       }
 
-      // Upload to Cloudinary
+      const safeFolder =
+        typeof folder === 'string' && /^[a-zA-Z0-9/_-]+$/.test(folder)
+          ? folder
+          : 'himalluxe/products';
+
       const uploadResponse = await cloudinary.uploader.upload(image, {
-        folder: folder || 'himalluxe/products',
+        folder: safeFolder,
         resource_type: 'image',
-        transformation: [
-          { quality: 'auto', fetch_format: 'auto' }
-        ]
+        transformation: [{ quality: 'auto', fetch_format: 'auto' }]
       });
 
-      console.log(`[Cloudinary] Uploaded image successfully: ${uploadResponse.secure_url}`);
+      console.log(`[Cloudinary] Uploaded image: ${uploadResponse.secure_url}`);
 
       return res.json({
         success: true,
@@ -405,17 +471,14 @@ async function createServer() {
     }
   });
 
-  // 3. Products Endpoints (Sync with MongoDB Atlas)
-  app.get('/api/products', async (req: Request, res: Response) => {
+  // 3. Products Endpoints
+  app.get('/api/products', async (_req: Request, res: Response) => {
     try {
       if (mongoDb) {
         const docs = await mongoDb.collection('products').find({}).toArray();
         if (docs.length > 0) {
-          const prods = docs.map((doc: any) => {
-            const { _id, _syncedAt, _catalogRevision, ...p } = doc;
-            return p;
-          });
-          localProducts = prods;
+          const prods = docs.map((doc: any) => stripMongoFields(doc));
+          localProducts = prods as typeof localProducts;
           return res.json({ products: prods, source: 'mongodb' });
         }
       }
@@ -428,30 +491,40 @@ async function createServer() {
 
   app.post('/api/products', async (req: Request, res: Response) => {
     try {
-      const product = req.body;
-      if (!product || !product.id || !product.name) {
+      const raw = req.body;
+      if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id.trim() || typeof raw.name !== 'string' || !raw.name.trim()) {
         return res.status(400).json({ error: 'Valid product id and name are required' });
       }
 
-      // 1. Update local memory
-      const idx = localProducts.findIndex(p => p.id === product.id);
-      if (idx >= 0) {
-        localProducts[idx] = product;
+      const cleanProduct = stripMongoFields(raw);
+      cleanProduct.id = raw.id.trim();
+      cleanProduct.name = raw.name.trim();
+      cleanProduct.basePrice = Math.max(0, Number(raw.basePrice) || 0);
+      if (raw.salePrice !== undefined && raw.salePrice !== null && raw.salePrice !== '') {
+        cleanProduct.salePrice = Math.max(0, Number(raw.salePrice) || 0);
       } else {
-        localProducts.unshift(product);
+        delete cleanProduct.salePrice;
+      }
+      cleanProduct.stock = Math.max(0, Math.floor(Number(raw.stock) || 0));
+      cleanProduct.lowStockThreshold = Math.max(1, Math.floor(Number(raw.lowStockThreshold) || 1));
+      cleanProduct.status = raw.status === 'draft' ? 'draft' : 'active';
+
+      const idx = localProducts.findIndex((p) => p.id === cleanProduct.id);
+      if (idx >= 0) {
+        localProducts[idx] = cleanProduct as any;
+      } else {
+        localProducts.unshift(cleanProduct as any);
       }
 
-      // 2. Sync to MongoDB Atlas
       let mongodbSynced = false;
       if (mongoDb) {
         try {
           await mongoDb.collection('products').updateOne(
-            { id: product.id },
-            { $set: { ...product, _updatedAt: new Date().toISOString() } },
+            { id: cleanProduct.id },
+            { $set: { ...cleanProduct, _updatedAt: new Date().toISOString() } },
             { upsert: true }
           );
           mongodbSynced = true;
-          console.log(`[MongoDB] Synced product "${product.name}" (${product.id}) to Atlas`);
         } catch (dbErr) {
           console.error('[MongoDB] Product sync error:', dbErr);
         }
@@ -459,7 +532,7 @@ async function createServer() {
 
       return res.json({
         success: true,
-        product,
+        product: cleanProduct,
         mongodbSynced
       });
     } catch (err: any) {
@@ -471,14 +544,15 @@ async function createServer() {
   app.delete('/api/products/:id', async (req: Request, res: Response) => {
     try {
       const id = req.params.id;
-      localProducts = localProducts.filter(p => p.id !== id);
+      if (!id) return res.status(400).json({ error: 'Product id is required' });
+
+      localProducts = localProducts.filter((p) => p.id !== id);
 
       let mongodbSynced = false;
       if (mongoDb) {
         try {
           await mongoDb.collection('products').deleteOne({ id });
           mongodbSynced = true;
-          console.log(`[MongoDB] Deleted product (${id}) from Atlas`);
         } catch (dbErr) {
           console.error('[MongoDB] Product delete error:', dbErr);
         }
@@ -490,44 +564,50 @@ async function createServer() {
     }
   });
 
-  // 4. Inventory Stock Adjustments (Sync with MongoDB Atlas)
+  // 4. Inventory Stock Adjustments
   app.post('/api/inventory/adjust', async (req: Request, res: Response) => {
     try {
-      const { productId, changeAmount, reason, note } = req.body;
-      if (!productId || typeof changeAmount !== 'number') {
-        return res.status(400).json({ error: 'productId and changeAmount are required' });
+      const { id, timestamp, productId, changeAmount, reason, note } = req.body ?? {};
+      if (!productId || typeof changeAmount !== 'number' || !Number.isFinite(changeAmount)) {
+        return res.status(400).json({ error: 'productId and finite numeric changeAmount are required' });
       }
 
-      const product = localProducts.find(p => p.id === productId);
+      const product = localProducts.find((p) => p.id === productId);
       if (!product) {
         return res.status(404).json({ error: 'Product not found' });
       }
 
-      const newStock = Math.max(0, product.stock + changeAmount);
+      const delta = Math.trunc(changeAmount);
+      const newStock = Math.max(0, product.stock + delta);
       product.stock = newStock;
 
       const log = {
-        id: 'adj-' + Date.now(),
+        id: typeof id === 'string' && id.trim() ? id.trim() : `adj-${Date.now()}`,
         productId,
         productName: product.name,
-        changeAmount,
+        changeAmount: delta,
         newStock,
-        reason: reason || 'Audit Adjustment',
-        timestamp: new Date().toISOString(),
-        note
+        reason: reason || 'Manual Audit',
+        timestamp: typeof timestamp === 'string' && timestamp ? timestamp : new Date().toISOString(),
+        ...(note ? { note: String(note) } : {})
       };
-      localStockAdjustments.unshift(log);
+      localStockAdjustments.unshift(log as any);
 
       let mongodbSynced = false;
       if (mongoDb) {
         try {
-          await mongoDb.collection('products').updateOne(
-            { id: productId },
-            { $set: { stock: newStock, _updatedAt: new Date().toISOString() } }
-          );
-          await mongoDb.collection('stock_adjustments').insertOne(log);
+          await Promise.all([
+            mongoDb.collection('products').updateOne(
+              { id: productId },
+              { $set: { stock: newStock, _updatedAt: new Date().toISOString() } }
+            ),
+            mongoDb.collection('stock_adjustments').updateOne(
+              { id: log.id },
+              { $setOnInsert: log },
+              { upsert: true }
+            )
+          ]);
           mongodbSynced = true;
-          console.log(`[MongoDB] Adjusted stock for "${product.name}": ${newStock} units`);
         } catch (dbErr) {
           console.error('[MongoDB] Stock adjustment error:', dbErr);
         }
@@ -546,18 +626,23 @@ async function createServer() {
 
   app.put('/api/inventory/threshold', async (req: Request, res: Response) => {
     try {
-      const { productId, lowStockThreshold } = req.body;
-      const product = localProducts.find(p => p.id === productId);
+      const { productId, lowStockThreshold } = req.body ?? {};
+      const parsedThreshold = Math.floor(Number(lowStockThreshold));
+      if (!productId || !Number.isFinite(parsedThreshold) || parsedThreshold < 1) {
+        return res.status(400).json({ error: 'Valid productId and lowStockThreshold (>= 1) are required' });
+      }
+
+      const product = localProducts.find((p) => p.id === productId);
       if (!product) return res.status(404).json({ error: 'Product not found' });
 
-      product.lowStockThreshold = lowStockThreshold;
+      product.lowStockThreshold = parsedThreshold;
 
       let mongodbSynced = false;
       if (mongoDb) {
         try {
           await mongoDb.collection('products').updateOne(
             { id: productId },
-            { $set: { lowStockThreshold, _updatedAt: new Date().toISOString() } }
+            { $set: { lowStockThreshold: parsedThreshold, _updatedAt: new Date().toISOString() } }
           );
           mongodbSynced = true;
         } catch (dbErr) {
@@ -571,64 +656,80 @@ async function createServer() {
     }
   });
 
-  app.get('/api/inventory/logs', async (req: Request, res: Response) => {
+  app.get('/api/inventory/logs', async (_req: Request, res: Response) => {
     try {
       if (mongoDb) {
         const docs = await mongoDb.collection('stock_adjustments').find({}).sort({ timestamp: -1 }).toArray();
         if (docs.length > 0) {
-          localStockAdjustments = docs.map((d: any) => {
-            const { _id, ...rest } = d;
-            return rest;
-          });
+          localStockAdjustments = docs.map((d: any) => stripMongoFields(d)) as typeof localStockAdjustments;
         }
       }
       return res.json({ logs: localStockAdjustments });
-    } catch (err: any) {
+    } catch {
       return res.json({ logs: localStockAdjustments });
     }
   });
 
-  // 5. Orders Endpoints (Sync with MongoDB Atlas)
-  app.get('/api/orders', async (req: Request, res: Response) => {
+  // 5. Orders Endpoints
+  app.get('/api/orders', async (_req: Request, res: Response) => {
     try {
       if (mongoDb) {
         const docs = await mongoDb.collection('orders').find({}).sort({ date: -1 }).toArray();
         if (docs.length > 0) {
-          localOrders = docs.map((d: any) => {
-            const { _id, ...rest } = d;
-            return rest;
-          });
+          localOrders = docs.map((d: any) => stripMongoFields(d)) as typeof localOrders;
         }
       }
       return res.json({ orders: localOrders });
-    } catch (err: any) {
+    } catch {
       return res.json({ orders: localOrders });
     }
   });
 
   app.post('/api/orders', async (req: Request, res: Response) => {
     try {
-      const params = req.body;
-      const randomSuffix = Math.floor(1000 + Math.random() * 9000);
-      const newOrderId = `HL-${new Date().getFullYear()}-${randomSuffix}`;
+      const params = req.body ?? {};
+      if (
+        !params.customer ||
+        typeof params.customer.name !== 'string' ||
+        !params.customer.name.trim() ||
+        typeof params.customer.phone !== 'string' ||
+        !params.customer.phone.trim() ||
+        typeof params.customer.address !== 'string' ||
+        !params.customer.address.trim() ||
+        !Array.isArray(params.items) ||
+        params.items.length === 0
+      ) {
+        return res.status(400).json({ error: 'Valid customer details and at least one order item are required' });
+      }
+
+      let orderId =
+        typeof params.id === 'string' && /^HL-\d{4}-\d{4,}$/i.test(params.id.trim())
+          ? params.id.trim()
+          : generateOrderId();
+      while (localOrders.some((o) => o.id === orderId)) {
+        orderId = generateOrderId();
+      }
+
+      const orderDate = typeof params.date === 'string' && params.date ? params.date : new Date().toISOString();
+      const paymentMethod = params.paymentMethod || 'cash_on_delivery';
 
       const newOrder = {
-        id: newOrderId,
-        date: new Date().toISOString(),
+        id: orderId,
+        date: orderDate,
         customer: params.customer,
         items: params.items,
-        subtotal: params.subtotal,
-        discountAmount: params.discountAmount || 0,
-        discountCode: params.discountCode,
-        shippingFee: params.shippingFee || 0,
-        totalAmount: params.totalAmount,
-        paymentMethod: params.paymentMethod,
-        paymentStatus: params.paymentMethod === 'cash_on_delivery' ? 'pending' : 'paid',
-        status: 'Pending',
+        subtotal: Math.max(0, Number(params.subtotal) || 0),
+        discountAmount: Math.max(0, Number(params.discountAmount) || 0),
+        ...(params.discountCode ? { discountCode: String(params.discountCode) } : {}),
+        shippingFee: Math.max(0, Number(params.shippingFee) || 0),
+        totalAmount: Math.max(0, Number(params.totalAmount) || 0),
+        paymentMethod,
+        paymentStatus: paymentMethod === 'cash_on_delivery' ? 'pending' : 'paid',
+        status: 'Pending' as OrderStatus,
         timeline: [
           {
-            status: 'Pending',
-            timestamp: new Date().toISOString(),
+            status: 'Pending' as OrderStatus,
+            timestamp: orderDate,
             note: 'Order submitted online by customer'
           }
         ]
@@ -636,27 +737,31 @@ async function createServer() {
 
       localOrders.unshift(newOrder as any);
 
-      // Decrement product stocks
-      for (const item of (params.items || [])) {
-        const prod = localProducts.find(p => p.id === item.productId);
-        if (prod) {
-          prod.stock = Math.max(0, prod.stock - item.quantity);
+      for (const item of params.items) {
+        const qty = Math.max(0, Math.floor(Number(item.quantity) || 0));
+        const prod = localProducts.find((p) => p.id === item.productId);
+        if (prod && qty > 0) {
+          prod.stock = Math.max(0, prod.stock - qty);
         }
       }
 
       let mongodbSynced = false;
       if (mongoDb) {
         try {
-          await mongoDb.collection('orders').insertOne(newOrder);
-          // Update stocks in MongoDB
-          for (const item of (params.items || [])) {
-            await mongoDb.collection('products').updateOne(
-              { id: item.productId },
-              { $inc: { stock: -item.quantity } }
-            );
-          }
+          await mongoDb.collection('orders').insertOne({ ...newOrder });
+          await Promise.all(
+            params.items
+              .filter((item: any) => item.productId && Number(item.quantity) > 0)
+              .map((item: any) => {
+                const qty = Math.floor(Number(item.quantity));
+                return mongoDb!.collection('products').updateOne(
+                  { id: item.productId },
+                  [{ $set: { stock: { $max: [0, { $subtract: ['$stock', qty] }] } } }]
+                );
+              })
+          );
           mongodbSynced = true;
-          console.log(`[MongoDB] New customer order ${newOrderId} saved to Atlas`);
+          console.log(`[MongoDB] New customer order ${orderId} saved`);
         } catch (dbErr) {
           console.error('[MongoDB] Order save error:', dbErr);
         }
@@ -671,18 +776,22 @@ async function createServer() {
   app.put('/api/orders/:id/status', async (req: Request, res: Response) => {
     try {
       const orderId = req.params.id;
-      const { status, trackingNumber } = req.body;
-      const order = localOrders.find(o => o.id === orderId);
+      const { status, trackingNumber, note } = req.body ?? {};
+      if (!VALID_ORDER_STATUSES.has(status)) {
+        return res.status(400).json({ error: 'Invalid order status' });
+      }
+
+      const order = localOrders.find((o) => o.id === orderId);
       if (!order) return res.status(404).json({ error: 'Order not found' });
 
       order.status = status;
-      if (trackingNumber) order.trackingNumber = trackingNumber;
+      if (trackingNumber) order.trackingNumber = String(trackingNumber);
       if (status === 'Delivered') order.paymentStatus = 'paid';
 
       order.timeline.push({
         status,
         timestamp: new Date().toISOString(),
-        note: `Dispensary updated status to ${status}`
+        note: typeof note === 'string' && note.trim() ? note.trim() : `Dispensary updated status to ${status}`
       });
 
       let mongodbSynced = false;
@@ -690,7 +799,14 @@ async function createServer() {
         try {
           await mongoDb.collection('orders').updateOne(
             { id: orderId },
-            { $set: { status, trackingNumber: order.trackingNumber, paymentStatus: order.paymentStatus, timeline: order.timeline } }
+            {
+              $set: {
+                status,
+                trackingNumber: order.trackingNumber,
+                paymentStatus: order.paymentStatus,
+                timeline: order.timeline
+              }
+            }
           );
           mongodbSynced = true;
         } catch (dbErr) {
@@ -704,27 +820,32 @@ async function createServer() {
     }
   });
 
-  // 6. Test & Sync MongoDB Atlas Connection Dynamically
+  // 6. Test & Sync MongoDB Connection Dynamically
   app.post('/api/config/test-mongodb', async (req: Request, res: Response) => {
-    const { uri } = req.body;
-    if (!uri) return res.status(400).json({ error: 'MongoDB URI is required' });
+    const cleanedUri = cleanMongoUri(req.body?.uri);
+    if (!cleanedUri || !/^mongodb(\+srv)?:\/\//i.test(cleanedUri)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Valid MongoDB URI starting with mongodb:// or mongodb+srv:// is required'
+      });
+    }
 
     try {
-      const success = await initMongoDB(uri);
+      const success = await initMongoDB(cleanedUri);
       if (success && mongoDb) {
         const productsCount = await mongoDb.collection('products').countDocuments();
+        const info = parseMongoConnectionInfo(cleanedUri);
         return res.json({
           success: true,
-          message: `Successfully connected to MongoDB Atlas! Database: ${mongoDb.databaseName}`,
+          message: `Successfully connected to ${info.label}! Database: ${mongoDb.databaseName}`,
           database: mongoDb.databaseName,
           productsCount
         });
-      } else {
-        return res.status(400).json({
-          success: false,
-          error: mongoConnectionError || 'Could not connect to MongoDB Atlas'
-        });
       }
+      return res.status(400).json({
+        success: false,
+        error: mongoConnectionError || 'Could not connect to MongoDB'
+      });
     } catch (err: any) {
       return res.status(400).json({
         success: false,
@@ -733,45 +854,34 @@ async function createServer() {
     }
   });
 
-  app.post('/api/config/sync-to-mongodb', async (req: Request, res: Response) => {
+  app.post('/api/config/sync-to-mongodb', async (_req: Request, res: Response) => {
     if (!mongoDb) {
-      return res.status(400).json({ error: 'MongoDB Atlas is not currently connected' });
+      return res.status(400).json({ error: 'MongoDB is not currently connected' });
     }
 
     try {
-      // Sync products
-      const pColl = mongoDb.collection('products');
-      for (const p of localProducts) {
-        await pColl.updateOne(
-          { id: p.id },
-          { $set: { ...p, _syncedAt: new Date().toISOString() } },
-          { upsert: true }
-        );
-      }
+      const now = new Date().toISOString();
+      const bulkUpsert = async (collName: string, items: any[]) => {
+        if (items.length === 0) return;
+        const ops = items.map((item) => ({
+          updateOne: {
+            filter: { id: item.id },
+            update: { $set: { ...stripMongoFields(item), _syncedAt: now } },
+            upsert: true
+          }
+        }));
+        await mongoDb!.collection(collName).bulkWrite(ops, { ordered: false });
+      };
 
-      // Sync stock adjustments
-      const sColl = mongoDb.collection('stock_adjustments');
-      for (const s of localStockAdjustments) {
-        await sColl.updateOne(
-          { id: s.id },
-          { $set: { ...s, _syncedAt: new Date().toISOString() } },
-          { upsert: true }
-        );
-      }
-
-      // Sync orders
-      const oColl = mongoDb.collection('orders');
-      for (const o of localOrders) {
-        await oColl.updateOne(
-          { id: o.id },
-          { $set: { ...o, _syncedAt: new Date().toISOString() } },
-          { upsert: true }
-        );
-      }
+      await Promise.all([
+        bulkUpsert('products', localProducts),
+        bulkUpsert('stock_adjustments', localStockAdjustments),
+        bulkUpsert('orders', localOrders)
+      ]);
 
       return res.json({
         success: true,
-        message: 'Successfully synced all local store items to MongoDB Atlas collections!',
+        message: 'Successfully synced all local store items to MongoDB collections!',
         counts: {
           products: localProducts.length,
           orders: localOrders.length,
@@ -783,19 +893,24 @@ async function createServer() {
     }
   });
 
+  // Return JSON 404 for unknown API endpoints instead of falling through to SPA HTML
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'API endpoint not found' });
+  });
+
   // ----------------- VITE MIDDLEWARE (DEV) / STATIC (PROD) -----------------
   if (process.env.NODE_ENV === 'production') {
-    // In production, serve built assets from the dist folder
     const distPath = path.resolve(__dirname, 'dist');
     app.use(express.static(distPath));
-    app.get('*', (req: Request, res: Response) => {
+    app.get('*', (_req: Request, res: Response) => {
       res.sendFile(path.resolve(distPath, 'index.html'));
     });
   } else {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        ws: { server: httpServer },
+        hmr: { server: httpServer },
         allowedHosts: ['.trycloudflare.com']
       },
       appType: 'spa'
@@ -812,12 +927,23 @@ async function createServer() {
     process.exit(1);
   });
 
+  const shutdown = async () => {
+    httpServer.close();
+    if (mongoClient) {
+      await mongoClient.close().catch(() => {});
+    }
+    process.exit(0);
+  };
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
+
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Himalluxe frontend running at http://localhost:${PORT}`);
     console.log(`Himalluxe backend API running at http://localhost:${PORT}/api`);
   });
 }
 
-createServer().catch((err) => {
+createAppServer().catch((err) => {
   console.error('Failed to start server:', err);
+  process.exit(1);
 });

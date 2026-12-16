@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import { X, Trash2, ArrowRight, ShieldCheck, Tag, ShoppingBag } from 'lucide-react';
 import { CartItem } from '../types';
 import { validatePromoCode } from '../services/store';
-import { DEFAULT_PRODUCT_IMAGE, resolveImageUrl } from '../services/images';
+import { handleProductImageError, resolveImageUrl } from '../services/images';
+import { useEscapeKey } from '../utils/useEscapeKey';
 
 interface CartDrawerProps {
   isOpen: boolean;
@@ -21,26 +22,26 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   onRemoveItem,
   onProceedToCheckout
 }) => {
-  if (!isOpen) return null;
-
   const [promoInput, setPromoInput] = useState('');
-  const [appliedPromo, setAppliedPromo] = useState<{ code: string; discountAmount: number } | null>(null);
+  const [appliedPromoCode, setAppliedPromoCode] = useState<string | null>(null);
   const [promoMessage, setPromoMessage] = useState<{ text: string; isError: boolean } | null>(null);
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  useEscapeKey(isOpen, onClose);
 
   const subtotal = cart.reduce((acc, item) => acc + item.unitPrice * item.quantity, 0);
-  
-  // Re-verify promo if subtotal changed
-  const discountAmount = appliedPromo ? Math.min(appliedPromo.discountAmount, subtotal) : 0;
+
+  // Re-validate promo whenever subtotal changes (e.g. removing items below minimum order)
+  const promoValidation = useMemo(() => {
+    if (!appliedPromoCode) return null;
+    return validatePromoCode(appliedPromoCode, subtotal);
+  }, [appliedPromoCode, subtotal]);
+
+  if (!isOpen) return null;
+
+  const activePromo = promoValidation?.valid
+    ? { code: promoValidation.discount?.code || appliedPromoCode!, discountAmount: promoValidation.discountAmount }
+    : null;
+  const discountAmount = activePromo ? Math.min(activePromo.discountAmount, subtotal) : 0;
   const freeShippingThreshold = 2500;
   const isFreeShipping = subtotal >= freeShippingThreshold;
   const shippingFee = cart.length === 0 ? 0 : (isFreeShipping ? 0 : 150);
@@ -50,7 +51,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     if (!promoInput.trim()) return;
     const result = validatePromoCode(promoInput, subtotal);
     if (result.valid) {
-      setAppliedPromo({ code: result.discount?.code || promoInput.toUpperCase(), discountAmount: result.discountAmount });
+      setAppliedPromoCode(result.discount?.code || promoInput.trim().toUpperCase());
       setPromoMessage({ text: result.message, isError: false });
     } else {
       setPromoMessage({ text: result.message, isError: true });
@@ -58,7 +59,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   };
 
   const handleRemovePromo = () => {
-    setAppliedPromo(null);
+    setAppliedPromoCode(null);
     setPromoMessage(null);
     setPromoInput('');
   };
@@ -136,11 +137,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     src={resolveImageUrl(item.product.image)}
                     alt={item.product.name}
                     referrerPolicy="no-referrer"
-                    onError={(e) => {
-                      const target = e.currentTarget;
-                      target.onerror = null;
-                      target.src = resolveImageUrl(DEFAULT_PRODUCT_IMAGE);
-                    }}
+                    onError={handleProductImageError}
                     className="w-full h-full object-cover object-center"
                   />
                 </div>
@@ -202,7 +199,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             
             {/* Promo Code Input */}
             <div className="space-y-1.5">
-              {!appliedPromo ? (
+              {!activePromo ? (
                 <div className="flex gap-2">
                   <div className="relative flex-1">
                     <Tag className="w-3.5 h-3.5 text-[#7A8074] absolute left-3 top-1/2 -translate-y-1/2" />
@@ -226,7 +223,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               ) : (
                 <div className="flex items-center justify-between bg-[#F4F1EA] px-3 py-2 rounded-lg text-xs">
                   <span className="font-mono text-[#1C3F30] font-semibold">
-                    Code: {appliedPromo.code} (-Rs. {discountAmount.toLocaleString()})
+                    Code: {activePromo.code} (-Rs. {discountAmount.toLocaleString()})
                   </span>
                   <button
                     onClick={handleRemovePromo}
@@ -237,7 +234,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 </div>
               )}
 
-              {promoMessage && (
+              {appliedPromoCode && promoValidation && !promoValidation.valid && (
+                <p className="text-[11px] text-amber-700">
+                  {promoValidation.message}
+                </p>
+              )}
+              {promoMessage && (!appliedPromoCode || promoValidation?.valid) && (
                 <p className={`text-[11px] ${promoMessage.isError ? 'text-red-600' : 'text-[#1C3F30]'}`}>
                   {promoMessage.text}
                 </p>
@@ -277,7 +279,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             {/* Checkout Action Button */}
             <button
               type="button"
-              onClick={() => onProceedToCheckout(appliedPromo?.code || '', discountAmount)}
+              onClick={() => onProceedToCheckout(activePromo?.code || '', discountAmount)}
               className="w-full py-3.5 px-6 rounded-lg text-sm font-semibold text-[#FBF9F5] bg-[#1C3F30] hover:bg-[#142C22] transition-all flex items-center justify-center gap-2 shadow-sm active:scale-[0.99]"
             >
               <span>Proceed to Checkout</span>

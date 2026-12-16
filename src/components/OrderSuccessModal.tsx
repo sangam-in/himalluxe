@@ -1,6 +1,7 @@
 import React from 'react';
-import { CheckCircle2, Printer, Compass, ArrowRight, ShieldCheck, MessageCircle } from 'lucide-react';
+import { CheckCircle2, Printer, Compass, MessageCircle } from 'lucide-react';
 import { Order } from '../types';
+import { useEscapeKey } from '../utils/useEscapeKey';
 
 interface OrderSuccessModalProps {
   order: Order | null;
@@ -13,6 +14,8 @@ export const OrderSuccessModal: React.FC<OrderSuccessModalProps> = ({
   onClose,
   onTrackOrder
 }) => {
+  useEscapeKey(Boolean(order), onClose);
+
   if (!order) return null;
 
   const handlePrint = () => {
@@ -28,7 +31,10 @@ export const OrderSuccessModal: React.FC<OrderSuccessModalProps> = ({
   const whatsappUrl = `https://wa.me/9779851122334?text=${whatsappMessage}`;
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 sm:p-6">
+    <div
+      className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 sm:p-6"
+      onClick={onClose}
+    >
       <div 
         className="bg-[#FBF9F5] w-full max-w-2xl rounded-2xl border border-[#EAE6DF] shadow-2xl overflow-hidden my-6 transition-all"
         onClick={(e) => e.stopPropagation()}

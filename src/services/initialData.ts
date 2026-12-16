@@ -1,5 +1,12 @@
 import type { Product, Order, Customer, Discount, FAQ, NotificationLog, NotificationSettings, StockAdjustmentLog } from '../types/index.ts';
 
+export const PREVIOUS_DEFAULT_PRODUCT_PRICES: Record<string, { basePrice: number; salePrice?: number }> = {
+  'prod-shilajit-01': { basePrice: 3800, salePrice: 3450 },
+  'prod-pollen-03': { basePrice: 2200 },
+  'prod-soap-04': { basePrice: 650 },
+  'prod-tea-05': { basePrice: 950 }
+};
+
 export const INITIAL_PRODUCTS: Product[] = [
   {
     id: 'prod-shilajit-01',
@@ -7,8 +14,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     subtitle: 'Premium Shilajit resin · 25 g jar shown',
     description: 'Himalluxe Premium Shilajit resin. The product image shows a 25 g jar; other size options are listed separately. Check the product packaging for composition and directions.',
     category: 'Shilajit',
-    basePrice: 3800,
-    salePrice: 3450,
+    basePrice: 1700,
     stock: 24,
     lowStockThreshold: 10,
     sku: 'HL-SHJ-001',
@@ -33,7 +39,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     subtitle: 'Bee pollen · 100 g jar shown',
     description: 'Himalluxe Bee Pollen in a sealed jar. The product label shown lists a net weight of 100 g. Check the package for serving guidance, ingredients, and allergy information.',
     category: 'Bee Products',
-    basePrice: 2200,
+    basePrice: 550,
     stock: 18,
     lowStockThreshold: 12,
     sku: 'HL-POL-003',
@@ -57,7 +63,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     subtitle: 'Himalluxe soap bars · three-bar pack shown',
     description: 'Himalluxe Honey Bee Soap, shown as a pack of three bars. The image does not provide a complete ingredient list; check the product packaging before use.',
     category: 'Natural Soaps',
-    basePrice: 650,
+    basePrice: 100,
     stock: 52,
     lowStockThreshold: 20,
     sku: 'HL-SOP-004',
@@ -81,7 +87,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     subtitle: 'Hibiscus flower tea · prepared serving shown',
     description: 'Himalluxe Hibiscus Flower Tea. The product image shows dried hibiscus flowers and a prepared red infusion. Check the packaging for ingredients, net weight, and brewing instructions.',
     category: 'Herbal Teas',
-    basePrice: 950,
+    basePrice: 530,
     stock: 32,
     lowStockThreshold: 15,
     sku: 'HL-TEA-005',

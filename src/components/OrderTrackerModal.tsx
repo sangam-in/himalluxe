@@ -1,7 +1,9 @@
-import React, { useState, useEffect } from 'react';
-import { X, Search, CheckCircle2, Clock, Truck, Package, XCircle, ArrowRight } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { X, Search, CheckCircle2, Package, XCircle } from 'lucide-react';
 import { Order, OrderStatus } from '../types';
 import { getOrders, getOrderById } from '../services/store';
+import { getOrderStatusBadgeClass } from '../utils/orderStatus';
+import { useEscapeKey } from '../utils/useEscapeKey';
 
 interface OrderTrackerModalProps {
   isOpen: boolean;
@@ -22,20 +24,26 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
   onClose,
   initialOrderId
 }) => {
-  if (!isOpen) return null;
-
   const [query, setQuery] = useState(initialOrderId || '');
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  useEscapeKey(isOpen, onClose);
+
   useEffect(() => {
-    if (initialOrderId) {
+    if (isOpen && initialOrderId) {
+      setQuery(initialOrderId);
+      setErrorMessage(null);
       const found = getOrderById(initialOrderId);
       if (found) {
         setSelectedOrder(found);
       }
     }
-  }, [initialOrderId]);
+  }, [isOpen, initialOrderId]);
+
+  const sampleOrders = useMemo(() => (isOpen ? getOrders().slice(0, 3) : []), [isOpen]);
+
+  if (!isOpen) return null;
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -70,9 +78,6 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
     if (stepIndex === currentIndex) return 'current';
     return 'upcoming';
   };
-
-  // Sample order IDs for convenience
-  const sampleOrders = getOrders().slice(0, 3);
 
   return (
     <div 
@@ -174,13 +179,7 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <span className={`px-3 py-1 text-xs font-semibold rounded-lg uppercase tracking-wider ${
-                    selectedOrder.status === 'Delivered'
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : selectedOrder.status === 'Cancelled'
-                      ? 'bg-red-100 text-red-800'
-                      : 'bg-amber-100 text-amber-900'
-                  }`}>
+                  <span className={`px-3 py-1 text-xs font-semibold rounded-lg uppercase tracking-wider ${getOrderStatusBadgeClass(selectedOrder.status)}`}>
                     {selectedOrder.status}
                   </span>
                 </div>
