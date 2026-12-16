@@ -19,7 +19,8 @@ import {
   INITIAL_FAQS,
   INITIAL_NOTIFICATIONS,
   INITIAL_NOTIFICATION_SETTINGS,
-  INITIAL_STOCK_ADJUSTMENTS
+  INITIAL_STOCK_ADJUSTMENTS,
+  PREVIOUS_DEFAULT_PRODUCT_PRICES
 } from './initialData';
 import {
   fetchProductsApi,
@@ -29,12 +30,11 @@ import {
   createOrderApi,
   updateOrderStatusApi,
   fetchOrdersApi,
-  fetchStockLogsApi
+  fetchStockLogsApi,
+  updateThresholdApi
 } from './api';
 import { normalizeImagePath } from './images';
 import { normalizeProductCategory } from './categories';
-
-export { normalizeImagePath } from './images';
 
 const STORAGE_KEYS = {
   PRODUCTS: 'himalluxe_products_v1',
@@ -52,7 +52,7 @@ const STORAGE_KEYS = {
 // Simple event subscriber system for reactive updates
 type Listener = () => void;
 const listeners: Set<Listener> = new Set();
-const PRODUCT_CATALOG_REVISION = 'product-assets-v1';
+const PRODUCT_CATALOG_REVISION = 'product-prices-v2';
 
 function notifyListeners() {
   listeners.forEach(fn => fn());
@@ -68,11 +68,11 @@ export function subscribeToStore(listener: Listener) {
 function getStored<T>(key: string, defaultValue: T): T {
   try {
     const raw = localStorage.getItem(key);
-    if (!raw) return defaultValue;
+    if (!raw) return structuredClone(defaultValue);
     return JSON.parse(raw);
   } catch (e) {
     console.error(`Error reading ${key} from storage:`, e);
-    return defaultValue;
+    return structuredClone(defaultValue);
   }
 }
 
@@ -146,9 +146,16 @@ export function getProducts(): Product[] {
         const catalogVariantNames = new Map(
           catalogProduct.variants.map(variant => [variant.id, variant.name])
         );
+        const previousDefaultPrices = PREVIOUS_DEFAULT_PRODUCT_PRICES[product.id];
+        const hasPreviousDefaultPrices = previousDefaultPrices
+          && product.basePrice === previousDefaultPrices.basePrice
+          && product.salePrice === previousDefaultPrices.salePrice;
 
         return {
           ...existingProduct,
+          ...(hasPreviousDefaultPrices
+            ? { basePrice: catalogProduct.basePrice, salePrice: catalogProduct.salePrice }
+            : {}),
           name: catalogProduct.name,
           subtitle: catalogProduct.subtitle,
           description: catalogProduct.description,
@@ -245,9 +252,9 @@ export function adjustStock(productId: string, changeAmount: number, reason: Sto
   adjustments.unshift(log);
   setStored(STORAGE_KEYS.STOCK_ADJUSTMENTS, adjustments);
 
-  // Directly sync stock adjustment with MongoDB Atlas
-  adjustStockApi(productId, changeAmount, reason, note).catch(err => {
-    console.warn('[Store] MongoDB Atlas inventory adjust queued/error:', err);
+  // Directly sync stock adjustment with MongoDB via server API
+  adjustStockApi(productId, changeAmount, reason, note, log.id, log.timestamp).catch(err => {
+    console.warn('[Store] MongoDB inventory adjust queued/error:', err);
   });
 
   // Check low stock trigger
@@ -260,6 +267,20 @@ export function adjustStock(productId: string, changeAmount: number, reason: Sto
   }
 
   return true;
+}
+
+export function updateLowStockThreshold(productId: string, threshold: number): void {
+  const safeThreshold = Math.max(1, Math.floor(Number(threshold) || 1));
+  const products = getProducts();
+  const product = products.find(p => p.id === productId);
+  if (!product) return;
+
+  product.lowStockThreshold = safeThreshold;
+  setStored(STORAGE_KEYS.PRODUCTS, products);
+
+  updateThresholdApi(productId, safeThreshold).catch(err => {
+    console.warn('[Store] MongoDB threshold update queued/error:', err);
+  });
 }
 
 export function getStockAdjustments(): StockAdjustmentLog[] {
@@ -359,9 +380,9 @@ export function createOrder(params: CreateOrderParams): Order {
     orderId: newOrderId
   });
 
-  // Sync order to MongoDB Atlas in background
-  createOrderApi(params).catch(err => {
-    console.warn('[Store] MongoDB Atlas createOrder queued/error:', err);
+  // Sync order to MongoDB via server API using matching ID & timestamp
+  createOrderApi({ ...params, id: newOrder.id, date: newOrder.date }).catch(err => {
+    console.warn('[Store] MongoDB createOrder queued/error:', err);
   });
 
   return newOrder;
@@ -394,9 +415,9 @@ export function updateOrderStatus(orderId: string, newStatus: OrderStatus, note?
 
   setStored(STORAGE_KEYS.ORDERS, orders);
 
-  // Sync status to MongoDB Atlas
-  updateOrderStatusApi(orderId, newStatus, order.trackingNumber).catch(err => {
-    console.warn('[Store] MongoDB Atlas status update queued/error:', err);
+  // Sync status to MongoDB
+  updateOrderStatusApi(orderId, newStatus, order.trackingNumber, note).catch(err => {
+    console.warn('[Store] MongoDB status update queued/error:', err);
   });
 
   // Notify owner and log
@@ -629,6 +650,7 @@ export function setAdminAuthenticated(authed: boolean): void {
 
 export function resetStoreToDefaults(): void {
   localStorage.removeItem(STORAGE_KEYS.PRODUCTS);
+  localStorage.removeItem(STORAGE_KEYS.PRODUCT_CATALOG_REVISION);
   localStorage.removeItem(STORAGE_KEYS.ORDERS);
   localStorage.removeItem(STORAGE_KEYS.CUSTOMERS);
   localStorage.removeItem(STORAGE_KEYS.DISCOUNTS);

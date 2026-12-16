@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Database, Cloud, CheckCircle2, AlertTriangle, RefreshCw, X, Server, ExternalLink, Key } from 'lucide-react';
+import { Database, Cloud, CheckCircle2, AlertTriangle, RefreshCw, X, Server, Key } from 'lucide-react';
 import { fetchSystemStatus, reconnectMongo, SystemStatus } from '../../services/api';
+import { useEscapeKey } from '../../utils/useEscapeKey';
 
 interface DatabaseStatusModalProps {
   isOpen: boolean;
@@ -9,14 +10,13 @@ interface DatabaseStatusModalProps {
 
 export const DatabaseStatusModal: React.FC<DatabaseStatusModalProps> = ({ isOpen, onClose }) => {
   const [status, setStatus] = useState<SystemStatus | null>(null);
-  const [loading, setLoading] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
 
+  useEscapeKey(isOpen, onClose);
+
   const loadStatus = async () => {
-    setLoading(true);
     const data = await fetchSystemStatus();
     setStatus(data);
-    setLoading(false);
   };
 
   useEffect(() => {

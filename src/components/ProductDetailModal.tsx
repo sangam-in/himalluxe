@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { X, Check, Shield, ShoppingBag } from 'lucide-react';
 import { Product, ProductVariant } from '../types';
-import { DEFAULT_PRODUCT_IMAGE, getProductImages, resolveImageUrl } from '../services/images';
+import { getProductImages, handleProductImageError, resolveImageUrl } from '../services/images';
+import { useEscapeKey } from '../utils/useEscapeKey';
 
 interface ProductDetailModalProps {
   product: Product | null;
@@ -19,6 +20,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [activeTab, setActiveTab] = useState<'overview' | 'terroir' | 'ritual' | 'lab'>('overview');
   const [addedNotice, setAddedNotice] = useState(false);
+
+  useEscapeKey(Boolean(product), onClose);
 
   useEffect(() => {
     setQuantity(1);
@@ -87,11 +90,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   src={resolveImageUrl(activeImage)}
                   alt={`${product.name} image ${activeImageIndex + 1}`}
                   referrerPolicy="no-referrer"
-                  onError={(e) => {
-                    const target = e.currentTarget;
-                    target.onerror = null;
-                    target.src = resolveImageUrl(DEFAULT_PRODUCT_IMAGE);
-                  }}
+                  onError={handleProductImageError}
                   className="w-full h-full object-cover object-center"
                 />
               </div>
@@ -113,6 +112,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                       <img
                         src={resolveImageUrl(image)}
                         alt=""
+                        loading="lazy"
+                        decoding="async"
                         className="w-full h-full object-cover"
                       />
                     </button>

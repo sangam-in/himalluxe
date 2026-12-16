@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Lock, ShieldCheck, ArrowRight, X, Key } from 'lucide-react';
+import { Lock, ShieldCheck, ArrowRight, X } from 'lucide-react';
 import { setAdminAuthenticated } from '../../services/store';
+import { useEscapeKey } from '../../utils/useEscapeKey';
 
 interface AdminLoginModalProps {
   isOpen: boolean;
@@ -15,6 +16,8 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
 }) => {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
+
+  useEscapeKey(isOpen, onClose);
 
   if (!isOpen) return null;
 

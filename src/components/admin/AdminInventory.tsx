@@ -1,19 +1,13 @@
 import React, { useState } from 'react';
 import { 
-  Boxes, 
   AlertTriangle, 
-  ArrowUpDown, 
-  Plus, 
-  Minus, 
   History, 
   Search, 
-  Check, 
   X,
-  FileSpreadsheet,
-  Database,
-  RefreshCw
+  Database
 } from 'lucide-react';
 import { Product, StockAdjustmentLog } from '../../types';
+import { useEscapeKey } from '../../utils/useEscapeKey';
 
 interface AdminInventoryProps {
   products: Product[];
@@ -36,6 +30,8 @@ export const AdminInventory: React.FC<AdminInventoryProps> = ({
   const [adjustDelta, setAdjustDelta] = useState<number>(10);
   const [adjustReason, setAdjustReason] = useState<StockAdjustmentLog['reason']>('Restock');
   const [adjustNote, setAdjustNote] = useState('');
+
+  useEscapeKey(Boolean(adjustTarget), () => setAdjustTarget(null));
 
   const filteredProducts = products.filter(p => {
     const isLow = p.stock <= p.lowStockThreshold;
@@ -136,7 +132,10 @@ export const AdminInventory: React.FC<AdminInventoryProps> = ({
                           type="number"
                           min={1}
                           value={p.lowStockThreshold}
-                          onChange={(e) => onUpdateThreshold(p.id, Number(e.target.value))}
+                          onChange={(e) => {
+                            const val = Math.max(1, Math.floor(Number(e.target.value) || 1));
+                            onUpdateThreshold(p.id, val);
+                          }}
                           className="w-16 px-2 py-1 text-xs border border-[#EAE6DF] rounded bg-[#FBF9F5] font-mono tabular-nums focus:outline-none focus:border-[#1C3F30]"
                         />
                         <span className="text-[10px] text-[#7A8074]">min units</span>
@@ -242,7 +241,10 @@ export const AdminInventory: React.FC<AdminInventoryProps> = ({
 
       {/* Adjust Stock Modal */}
       {adjustTarget && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setAdjustTarget(null)}
+        >
           <div 
             className="bg-[#FBF9F5] w-full max-w-md rounded-2xl border border-[#EAE6DF] shadow-2xl overflow-hidden p-6 space-y-5"
             onClick={(e) => e.stopPropagation()}

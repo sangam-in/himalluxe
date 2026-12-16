@@ -1,4 +1,6 @@
-const bundledImages = import.meta.glob<string>('../assets/images/*.{jpg,jpeg,png,webp}', {
+import type { SyntheticEvent } from 'react';
+
+const bundledImages = import.meta.glob<string>('../assets/images/product_*.{jpg,jpeg,png,webp}', {
   eager: true,
   import: 'default',
   query: '?url'
@@ -61,4 +63,10 @@ export function normalizeImagePath(imagePath?: string): string {
 export function resolveImageUrl(imagePath?: string): string {
   const normalizedPath = normalizeImagePath(imagePath);
   return getBundledImage(normalizedPath) ?? normalizedPath;
+}
+
+export function handleProductImageError(e: SyntheticEvent<HTMLImageElement>): void {
+  const target = e.currentTarget;
+  target.onerror = null;
+  target.src = resolveImageUrl(DEFAULT_PRODUCT_IMAGE);
 }

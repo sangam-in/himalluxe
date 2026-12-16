@@ -3,16 +3,12 @@ import {
   Search, 
   Eye, 
   Printer, 
-  CheckCircle2, 
-  Clock, 
-  Truck, 
-  XCircle, 
-  X,
-  Filter,
-  DollarSign
+  X
 } from 'lucide-react';
 import { Order, OrderStatus } from '../../types';
-import { DEFAULT_PRODUCT_IMAGE, resolveImageUrl } from '../../services/images';
+import { handleProductImageError, resolveImageUrl } from '../../services/images';
+import { getOrderStatusBadgeClass } from '../../utils/orderStatus';
+import { useEscapeKey } from '../../utils/useEscapeKey';
 
 interface AdminOrdersProps {
   orders: Order[];
@@ -35,8 +31,12 @@ export const AdminOrders: React.FC<AdminOrdersProps> = ({
 }) => {
   const [selectedStatus, setSelectedStatus] = useState<OrderStatus | 'All'>('All');
   const [search, setSearch] = useState('');
-  const [activeOrder, setActiveOrder] = useState<Order | null>(null);
+  const [activeOrderId, setActiveOrderId] = useState<string | null>(null);
   const [statusNote, setStatusNote] = useState('');
+
+  useEscapeKey(Boolean(activeOrderId), () => setActiveOrderId(null));
+
+  const activeOrder = activeOrderId ? orders.find(o => o.id === activeOrderId) ?? null : null;
 
   const filteredOrders = orders.filter(o => {
     const matchStatus = selectedStatus === 'All' || o.status === selectedStatus;
@@ -50,19 +50,6 @@ export const AdminOrders: React.FC<AdminOrdersProps> = ({
   const handleUpdateStatus = (newStatus: OrderStatus) => {
     if (!activeOrder) return;
     onUpdateOrderStatus(activeOrder.id, newStatus, statusNote || undefined);
-    // Refresh modal state
-    setActiveOrder({
-      ...activeOrder,
-      status: newStatus,
-      timeline: [
-        ...activeOrder.timeline,
-        {
-          status: newStatus,
-          timestamp: new Date().toISOString(),
-          note: statusNote || `Status updated to ${newStatus} by dispensary admin.`
-        }
-      ]
-    });
     setStatusNote('');
   };
 
@@ -179,19 +166,13 @@ export const AdminOrders: React.FC<AdminOrdersProps> = ({
                       Rs. {order.totalAmount.toLocaleString()}
                     </td>
                     <td className="py-3 px-4">
-                      <span className={`px-2.5 py-1 rounded-md text-[10px] font-semibold uppercase tracking-wider ${
-                        order.status === 'Delivered'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : order.status === 'Cancelled'
-                          ? 'bg-red-100 text-red-800'
-                          : 'bg-amber-100 text-amber-900'
-                      }`}>
+                      <span className={`px-2.5 py-1 rounded-md text-[10px] font-semibold uppercase tracking-wider ${getOrderStatusBadgeClass(order.status)}`}>
                         {order.status}
                       </span>
                     </td>
                     <td className="py-3 px-4 text-right">
                       <button
-                        onClick={() => setActiveOrder(order)}
+                        onClick={() => setActiveOrderId(order.id)}
                         className="px-3 py-1.5 bg-[#1C3F30]/10 hover:bg-[#1C3F30] text-[#1C3F30] hover:text-white rounded-lg transition-colors font-medium flex items-center gap-1.5 ml-auto"
                       >
                         <Eye className="w-3.5 h-3.5" />
@@ -208,7 +189,10 @@ export const AdminOrders: React.FC<AdminOrdersProps> = ({
 
       {/* Order Detail & Status Transition Modal */}
       {activeOrder && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setActiveOrderId(null)}
+        >
           <div 
             className="bg-[#FBF9F5] w-full max-w-3xl rounded-2xl border border-[#EAE6DF] shadow-2xl overflow-hidden my-6 transition-all"
             onClick={(e) => e.stopPropagation()}
@@ -231,7 +215,7 @@ export const AdminOrders: React.FC<AdminOrdersProps> = ({
                   <Printer className="w-4 h-4" />
                 </button>
                 <button
-                  onClick={() => setActiveOrder(null)}
+                  onClick={() => setActiveOrderId(null)}
                   className="p-1.5 text-[#7A8074] hover:text-[#1C1E1B] rounded-lg hover:bg-[#F4F1EA]"
                 >
                   <X className="w-5 h-5" />
@@ -312,11 +296,10 @@ export const AdminOrders: React.FC<AdminOrdersProps> = ({
                         <img
                           src={resolveImageUrl(it.image)}
                           alt={it.productName}
+                          loading="lazy"
+                          decoding="async"
                           referrerPolicy="no-referrer"
-                          onError={(e) => {
-                            e.currentTarget.onerror = null;
-                            e.currentTarget.src = resolveImageUrl(DEFAULT_PRODUCT_IMAGE);
-                          }}
+                          onError={handleProductImageError}
                           className="w-10 h-10 rounded-lg object-cover bg-[#F7F5F0] border border-[#EAE6DF]"
                         />
                         <div>

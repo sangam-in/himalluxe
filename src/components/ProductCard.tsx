@@ -1,6 +1,6 @@
 import React from 'react';
 import { Product } from '../types';
-import { DEFAULT_PRODUCT_IMAGE, resolveImageUrl } from '../services/images';
+import { handleProductImageError, resolveImageUrl } from '../services/images';
 
 interface ProductCardProps {
   product: Product;
@@ -23,12 +23,10 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         <img
           src={resolveImageUrl(product.image)}
           alt={product.name}
+          loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
-          onError={(e) => {
-            const target = e.currentTarget;
-            target.onerror = null;
-            target.src = resolveImageUrl(DEFAULT_PRODUCT_IMAGE);
-          }}
+          onError={handleProductImageError}
           className="w-full h-full object-cover object-center group-hover:scale-103 transition-transform duration-500 ease-out"
         />
 

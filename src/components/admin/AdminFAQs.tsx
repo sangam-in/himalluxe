@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { HelpCircle, Plus, Edit, Trash2, X } from 'lucide-react';
+import { Plus, Edit, Trash2, X } from 'lucide-react';
 import { FAQ } from '../../types';
+import { useEscapeKey } from '../../utils/useEscapeKey';
 
 interface AdminFAQsProps {
   faqs: FAQ[];
@@ -15,6 +16,8 @@ export const AdminFAQs: React.FC<AdminFAQsProps> = ({
 }) => {
   const [isEditing, setIsEditing] = useState(false);
   const [currentFAQ, setCurrentFAQ] = useState<FAQ | null>(null);
+
+  useEscapeKey(isEditing, () => setIsEditing(false));
 
   const handleStartCreate = () => {
     setCurrentFAQ({
@@ -105,7 +108,10 @@ export const AdminFAQs: React.FC<AdminFAQsProps> = ({
 
       {/* Edit / Create FAQ Modal */}
       {isEditing && currentFAQ && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setIsEditing(false)}
+        >
           <div 
             className="bg-[#FBF9F5] w-full max-w-xl rounded-2xl border border-[#EAE6DF] shadow-2xl overflow-hidden p-6 space-y-5"
             onClick={(e) => e.stopPropagation()}

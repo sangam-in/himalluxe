@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, Send, Phone, Mail, MapPin, CheckCircle2, MessageSquare } from 'lucide-react';
 import { createNotification } from '../services/store';
+import { useEscapeKey } from '../utils/useEscapeKey';
 
 interface ContactModalProps {
   isOpen: boolean;
@@ -8,13 +9,15 @@ interface ContactModalProps {
 }
 
 export const ContactModal: React.FC<ContactModalProps> = ({ isOpen, onClose }) => {
-  if (!isOpen) return null;
-
   const [name, setName] = useState('');
   const [contact, setContact] = useState('');
   const [subject, setSubject] = useState('Product Sourcing & Dosage Consultation');
   const [message, setMessage] = useState('');
   const [submitted, setSubmitted] = useState(false);
+
+  useEscapeKey(isOpen, onClose);
+
+  if (!isOpen) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

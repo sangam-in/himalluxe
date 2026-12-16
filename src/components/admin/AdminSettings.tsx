@@ -1,20 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { 
-  Bell, 
   Save, 
   RotateCcw, 
-  ShieldCheck, 
-  Mail, 
-  Phone, 
   CheckCircle2, 
   Database, 
   Cloud, 
   RefreshCw, 
   UploadCloud, 
   AlertCircle, 
-  ExternalLink, 
   Loader2, 
-  Sparkles,
   Layers
 } from 'lucide-react';
 import { NotificationSettings, NotificationLog } from '../../types';
@@ -43,6 +37,10 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({
 }) => {
   const [formData, setFormData] = useState<NotificationSettings>({ ...settings });
   const [savedSuccess, setSavedSuccess] = useState(false);
+
+  useEffect(() => {
+    setFormData({ ...settings });
+  }, [settings]);
 
   // MongoDB Atlas & Cloudinary states
   const [serverStatus, setServerStatus] = useState<ServerStatus | null>(null);

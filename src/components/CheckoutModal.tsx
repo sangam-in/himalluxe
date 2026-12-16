@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { X, Check, ArrowRight, ShieldCheck, QrCode, Banknote, MessageCircle, ExternalLink } from 'lucide-react';
+import { X, Check, ArrowRight, QrCode, Banknote, MessageCircle, ExternalLink } from 'lucide-react';
 import { CartItem, Order, OrderCustomer } from '../types';
 import { createOrder } from '../services/store';
+import { useEscapeKey } from '../utils/useEscapeKey';
 
 interface CheckoutModalProps {
   isOpen: boolean;
@@ -20,13 +21,6 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   discountAmount,
   onOrderSuccess
 }) => {
-  if (!isOpen || cart.length === 0) return null;
-
-  const subtotal = cart.reduce((acc, item) => acc + item.unitPrice * item.quantity, 0);
-  const freeShipping = subtotal >= 2500;
-  const shippingFee = freeShipping ? 0 : 150;
-  const totalAmount = Math.max(0, subtotal - discountAmount + shippingFee);
-
   const [customer, setCustomer] = useState<OrderCustomer>({
     name: '',
     email: '',
@@ -40,6 +34,15 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [paymentMethod, setPaymentMethod] = useState<'cash_on_delivery' | 'online_payment'>('cash_on_delivery');
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEscapeKey(isOpen && cart.length > 0, onClose);
+
+  if (!isOpen || cart.length === 0) return null;
+
+  const subtotal = cart.reduce((acc, item) => acc + item.unitPrice * item.quantity, 0);
+  const freeShipping = subtotal >= 2500;
+  const shippingFee = freeShipping ? 0 : 150;
+  const totalAmount = Math.max(0, subtotal - discountAmount + shippingFee);
 
   // WhatsApp redirection message URL
   const whatsappText = encodeURIComponent(

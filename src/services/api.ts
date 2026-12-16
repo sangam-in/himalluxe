@@ -1,5 +1,5 @@
-import { Product, Order, OrderStatus, StockAdjustmentLog } from '../types';
-import { CreateOrderParams } from './store';
+import type { Product, Order, OrderStatus, StockAdjustmentLog } from '../types';
+import type { CreateOrderParams } from './store';
 
 export interface ServerStatus {
   status: 'ok' | 'error';
@@ -26,6 +26,7 @@ export interface SystemStatus {
     connected: boolean;
     databaseName?: string;
     activeUriMasked?: string;
+    message?: string;
   };
   cloudinary: {
     configured: boolean;
@@ -44,11 +45,26 @@ export interface CloudinaryUploadResult {
   message?: string;
 }
 
+async function requestJson<T>(url: string, options?: RequestInit, fallbackError = 'Request failed'): Promise<T> {
+  const res = await fetch(url, options);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.message || data.error || fallbackError);
+  }
+  return data as T;
+}
+
+function jsonRequest(method: 'POST' | 'PUT', body?: unknown): RequestInit {
+  return {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {})
+  };
+}
+
 export async function fetchServerStatus(): Promise<ServerStatus> {
   try {
-    const res = await fetch('/api/status');
-    if (!res.ok) throw new Error('Status endpoint failed');
-    return await res.json();
+    return await requestJson<ServerStatus>('/api/status', undefined, 'Status endpoint failed');
   } catch (err: any) {
     return {
       status: 'error',
@@ -71,7 +87,8 @@ export async function fetchSystemStatus(): Promise<SystemStatus> {
     mongo: {
       connected: server.mongodb.connected,
       databaseName: server.mongodb.database,
-      activeUriMasked: server.mongodb.activeUriMasked || (server.mongodb.host ? `mongodb+srv://****@${server.mongodb.host}` : undefined)
+      activeUriMasked: server.mongodb.activeUriMasked,
+      message: server.mongodb.message
     },
     cloudinary: {
       configured: server.cloudinary.configured,
@@ -82,171 +99,109 @@ export async function fetchSystemStatus(): Promise<SystemStatus> {
 
 export async function reconnectMongo(): Promise<{ success: boolean; message: string }> {
   try {
-    const res = await fetch('/api/reconnect-mongodb', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' }
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      return { success: false, message: err.message || 'Failed to reconnect' };
-    }
-    return await res.json();
+    return await requestJson<{ success: boolean; message: string }>(
+      '/api/reconnect-mongodb',
+      jsonRequest('POST'),
+      'Failed to reconnect'
+    );
   } catch (err: any) {
     return { success: false, message: err?.message || 'Reconnect failed' };
   }
 }
 
 export async function fetchProductsApi(): Promise<Product[]> {
-  try {
-    const res = await fetch('/api/products');
-    if (!res.ok) throw new Error('Failed to fetch products');
-    const data = await res.json();
-    return data.products;
-  } catch (err) {
-    console.warn('API fetchProductsApi fallback to local:', err);
-    throw err;
-  }
+  const data = await requestJson<{ products: Product[] }>('/api/products', undefined, 'Failed to fetch products');
+  return data.products;
 }
 
-export async function saveProductApi(product: Product): Promise<{ success: boolean; product: Product; mongodbSynced: boolean }> {
-  const res = await fetch('/api/products', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(product)
-  });
-  if (!res.ok) {
-    const errData = await res.json().catch(() => ({}));
-    throw new Error(errData.error || 'Failed to save product to database');
-  }
-  return await res.json();
+export function saveProductApi(product: Product): Promise<{ success: boolean; product: Product; mongodbSynced: boolean }> {
+  return requestJson('/api/products', jsonRequest('POST', product), 'Failed to save product to database');
 }
 
-export async function deleteProductApi(id: string): Promise<{ success: boolean; mongodbSynced: boolean }> {
-  const res = await fetch(`/api/products/${encodeURIComponent(id)}`, {
-    method: 'DELETE'
-  });
-  if (!res.ok) {
-    const errData = await res.json().catch(() => ({}));
-    throw new Error(errData.error || 'Failed to delete product from database');
-  }
-  return await res.json();
+export function deleteProductApi(id: string): Promise<{ success: boolean; mongodbSynced: boolean }> {
+  return requestJson(`/api/products/${encodeURIComponent(id)}`, { method: 'DELETE' }, 'Failed to delete product from database');
 }
 
-export async function adjustStockApi(
-  productId: string, 
-  changeAmount: number, 
-  reason: StockAdjustmentLog['reason'], 
-  note?: string
+export function adjustStockApi(
+  productId: string,
+  changeAmount: number,
+  reason: StockAdjustmentLog['reason'],
+  note?: string,
+  id?: string,
+  timestamp?: string
 ): Promise<{ success: boolean; newStock: number; log: StockAdjustmentLog; mongodbSynced: boolean }> {
-  const res = await fetch('/api/inventory/adjust', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ productId, changeAmount, reason, note })
-  });
-  if (!res.ok) {
-    const errData = await res.json().catch(() => ({}));
-    throw new Error(errData.error || 'Failed to record stock adjustment');
-  }
-  return await res.json();
+  return requestJson(
+    '/api/inventory/adjust',
+    jsonRequest('POST', { id, timestamp, productId, changeAmount, reason, note }),
+    'Failed to record stock adjustment'
+  );
 }
 
-export async function updateThresholdApi(
-  productId: string, 
+export function updateThresholdApi(
+  productId: string,
   lowStockThreshold: number
 ): Promise<{ success: boolean; mongodbSynced: boolean }> {
-  const res = await fetch('/api/inventory/threshold', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ productId, lowStockThreshold })
-  });
-  if (!res.ok) {
-    const errData = await res.json().catch(() => ({}));
-    throw new Error(errData.error || 'Failed to update threshold');
-  }
-  return await res.json();
+  return requestJson(
+    '/api/inventory/threshold',
+    jsonRequest('PUT', { productId, lowStockThreshold }),
+    'Failed to update threshold'
+  );
 }
 
 export async function fetchStockLogsApi(): Promise<StockAdjustmentLog[]> {
-  const res = await fetch('/api/inventory/logs');
-  if (!res.ok) throw new Error('Failed to fetch stock logs');
-  const data = await res.json();
+  const data = await requestJson<{ logs: StockAdjustmentLog[] }>('/api/inventory/logs', undefined, 'Failed to fetch stock logs');
   return data.logs;
 }
 
 export async function fetchOrdersApi(): Promise<Order[]> {
-  const res = await fetch('/api/orders');
-  if (!res.ok) throw new Error('Failed to fetch orders');
-  const data = await res.json();
+  const data = await requestJson<{ orders: Order[] }>('/api/orders', undefined, 'Failed to fetch orders');
   return data.orders;
 }
 
-export async function createOrderApi(params: CreateOrderParams): Promise<{ success: boolean; order: Order; mongodbSynced: boolean }> {
-  const res = await fetch('/api/orders', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params)
-  });
-  if (!res.ok) {
-    const errData = await res.json().catch(() => ({}));
-    throw new Error(errData.error || 'Failed to create order');
-  }
-  return await res.json();
-}
-
-export async function updateOrderStatusApi(
-  orderId: string, 
-  status: OrderStatus, 
-  trackingNumber?: string
+export function createOrderApi(
+  params: CreateOrderParams & { id?: string; date?: string }
 ): Promise<{ success: boolean; order: Order; mongodbSynced: boolean }> {
-  const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}/status`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ status, trackingNumber })
-  });
-  if (!res.ok) {
-    const errData = await res.json().catch(() => ({}));
-    throw new Error(errData.error || 'Failed to update order status');
-  }
-  return await res.json();
+  return requestJson('/api/orders', jsonRequest('POST', params), 'Failed to create order');
 }
 
-export async function uploadImageToCloudinary(
-  base64DataUrl: string, 
+export function updateOrderStatusApi(
+  orderId: string,
+  status: OrderStatus,
+  trackingNumber?: string,
+  note?: string
+): Promise<{ success: boolean; order: Order; mongodbSynced: boolean }> {
+  return requestJson(
+    `/api/orders/${encodeURIComponent(orderId)}/status`,
+    jsonRequest('PUT', { status, trackingNumber, note }),
+    'Failed to update order status'
+  );
+}
+
+export function uploadImageToCloudinary(
+  base64DataUrl: string,
   folder: string = 'himalluxe/products'
 ): Promise<CloudinaryUploadResult> {
-  const res = await fetch('/api/upload-image', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ image: base64DataUrl, folder })
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data.message || data.error || 'Cloudinary upload failed');
-  }
-  return data;
+  return requestJson(
+    '/api/upload-image',
+    jsonRequest('POST', { image: base64DataUrl, folder }),
+    'Cloudinary upload failed'
+  );
 }
 
-export async function testMongoConnection(uri: string): Promise<{ success: boolean; message: string; database?: string; productsCount?: number }> {
-  const res = await fetch('/api/config/test-mongodb', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ uri })
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data.message || data.error || 'Failed to test MongoDB connection');
-  }
-  return data;
+export function testMongoConnection(
+  uri: string
+): Promise<{ success: boolean; message: string; database?: string; productsCount?: number }> {
+  return requestJson(
+    '/api/config/test-mongodb',
+    jsonRequest('POST', { uri }),
+    'Failed to test MongoDB connection'
+  );
 }
 
-export async function syncAllToMongoDB(): Promise<{ success: boolean; message: string; counts: { products: number; orders: number; stockLogs: number } }> {
-  const res = await fetch('/api/config/sync-to-mongodb', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' }
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data.message || 'Sync failed');
-  }
-  return data;
+export function syncAllToMongoDB(): Promise<{
+  success: boolean;
+  message: string;
+  counts: { products: number; orders: number; stockLogs: number };
+}> {
+  return requestJson('/api/config/sync-to-mongodb', jsonRequest('POST'), 'Sync failed');
 }
