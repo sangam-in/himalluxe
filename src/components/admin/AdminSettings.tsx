@@ -5,6 +5,7 @@ import {
   CheckCircle2, 
   Database, 
   Cloud, 
+  Mail,
   RefreshCw, 
   UploadCloud, 
   AlertCircle, 
@@ -17,6 +18,7 @@ import {
   testMongoConnection, 
   syncAllToMongoDB, 
   uploadImageToCloudinary, 
+  testGmailNotification,
   ServerStatus 
 } from '../../services/api';
 
@@ -52,6 +54,8 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({
   const [syncResult, setSyncResult] = useState<{ success: boolean; message: string } | null>(null);
   const [isTestingCloudinary, setIsTestingCloudinary] = useState(false);
   const [cloudinaryTestResult, setCloudinaryTestResult] = useState<{ success: boolean; message: string; url?: string } | null>(null);
+  const [isTestingGmail, setIsTestingGmail] = useState(false);
+  const [gmailTestResult, setGmailTestResult] = useState<{ success: boolean; message: string } | null>(null);
 
   const loadStatus = async () => {
     setIsLoadingStatus(true);
@@ -126,6 +130,20 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({
       });
     } finally {
       setIsTestingCloudinary(false);
+    }
+  };
+
+  const handleTestGmail = async () => {
+    setIsTestingGmail(true);
+    setGmailTestResult(null);
+    try {
+      const res = await testGmailNotification(formData.adminEmail);
+      setGmailTestResult({ success: res.success, message: res.message });
+      loadStatus();
+    } catch (err: any) {
+      setGmailTestResult({ success: false, message: err?.message || 'Gmail test failed' });
+    } finally {
+      setIsTestingGmail(false);
     }
   };
 
@@ -371,6 +389,54 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({
             </div>
           </div>
 
+        </div>
+
+        {/* Card 3: Gmail Order Notifications */}
+        <div className="p-5 rounded-xl border border-[#EAE6DF] bg-[#FBF9F5] space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Mail className="w-4 h-4 text-[#1C3F30]" />
+              <span className="font-semibold text-xs text-[#1C3F30]">Gmail Order Notifications (Free SMTP)</span>
+              <span className={`text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full ${
+                serverStatus?.gmail?.configured ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+              }`}>
+                {serverStatus?.gmail?.configured ? 'Gmail Active' : 'Setup Required'}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleTestGmail}
+              disabled={isTestingGmail}
+              className="px-3.5 py-1.5 text-xs font-semibold text-[#1C3F30] bg-white border border-[#1C3F30]/30 hover:border-[#1C3F30] rounded-lg transition-colors flex items-center gap-1.5 w-fit"
+            >
+              {isTestingGmail ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Mail className="w-3.5 h-3.5" />}
+              <span>{isTestingGmail ? 'Sending Test...' : 'Send Test Gmail Alert'}</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-[#52574E]">
+            <div className="p-3 bg-white rounded-lg border border-[#EAE6DF] font-mono space-y-1">
+              <div className="text-[10px] font-sans font-semibold text-[#7A8074] uppercase">Required Environment Variables:</div>
+              <div>GMAIL_USER</div>
+              <div>GMAIL_APP_PASSWORD</div>
+              <div>ADMIN_NOTIFY_EMAIL (optional)</div>
+            </div>
+            <div className="p-3 bg-white rounded-lg border border-[#EAE6DF] space-y-1 text-[11px]">
+              <div className="font-semibold text-[#1C3F30]">Active Configuration</div>
+              <div>Sender: <span className="font-mono">{serverStatus?.gmail?.senderEmail || 'Not configured'}</span></div>
+              <div>Owner Alert Target: <span className="font-mono">{serverStatus?.gmail?.notifyEmail || formData.adminEmail}</span></div>
+            </div>
+          </div>
+
+          {gmailTestResult && (
+            <p className={`text-[11px] font-medium flex items-center gap-1 ${
+              gmailTestResult.success ? 'text-emerald-700' : 'text-red-600'
+            }`}>
+              {gmailTestResult.success ? <CheckCircle2 className="w-3.5 h-3.5" /> : <AlertCircle className="w-3.5 h-3.5" />}
+              {gmailTestResult.message}
+            </p>
+          )}
         </div>
       </div>
 
