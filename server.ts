@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { MongoClient } from 'mongodb';
 import type { Db } from 'mongodb';
 import { v2 as cloudinary } from 'cloudinary';
+import nodemailer from 'nodemailer';
+import type { Transporter } from 'nodemailer';
 import {
   INITIAL_PRODUCTS,
   INITIAL_ORDERS,
@@ -65,6 +67,172 @@ if (hasConfiguredCloudinary()) {
   console.log(`[Cloudinary] Configured for cloud: ${process.env.CLOUDINARY_CLOUD_NAME}`);
 } else {
   console.log('[Cloudinary] Not configured; local image fallback active.');
+}
+
+// ----------------- GMAIL SMTP NOTIFICATION MANAGER -----------------
+const GMAIL_PLACEHOLDERS = new Set([
+  'your_gmail@gmail.com',
+  'your-email@gmail.com',
+  'your_app_password',
+  'YOUR_GMAIL_USER',
+  'YOUR_GMAIL_APP_PASSWORD'
+]);
+
+let gmailTransporter: Transporter | null = null;
+
+function getGmailCredentials(): { user: string; pass: string; adminNotifyEmail: string } | null {
+  const user = process.env.GMAIL_USER?.trim();
+  const rawPass = process.env.GMAIL_APP_PASSWORD?.replace(/\s+/g, '').trim();
+  if (!user || !rawPass || GMAIL_PLACEHOLDERS.has(user) || GMAIL_PLACEHOLDERS.has(rawPass)) {
+    return null;
+  }
+  const adminNotifyEmail = process.env.ADMIN_NOTIFY_EMAIL?.trim() || user;
+  return { user, pass: rawPass, adminNotifyEmail };
+}
+
+function getGmailTransporter(): { transporter: Transporter; user: string; adminNotifyEmail: string } | null {
+  const creds = getGmailCredentials();
+  if (!creds) return null;
+  if (!gmailTransporter) {
+    gmailTransporter = nodemailer.createTransport({
+      host: 'smtp.gmail.com',
+      port: 465,
+      secure: true,
+      auth: { user: creds.user, pass: creds.pass }
+    });
+  }
+  return { transporter: gmailTransporter, ...creds };
+}
+
+if (getGmailCredentials()) {
+  console.log(`[Gmail] Order notifications enabled via ${getGmailCredentials()!.user}`);
+} else {
+  console.log('[Gmail] Not configured; set GMAIL_USER and GMAIL_APP_PASSWORD to enable order emails.');
+}
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function isValidEmail(email: unknown): email is string {
+  return typeof email === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+}
+
+function buildOrderEmailHtml(order: any, isOwnerAlert: boolean): string {
+  const itemsRows = (order.items || [])
+    .map(
+      (item: any) =>
+        `<tr>
+          <td style="padding:8px 12px;border-bottom:1px solid #EAE6DF;">${escapeHtml(item.productName)} <span style="color:#7A8074;">(${escapeHtml(item.variantName)})</span></td>
+          <td style="padding:8px 12px;border-bottom:1px solid #EAE6DF;text-align:center;">${Number(item.quantity) || 1}</td>
+          <td style="padding:8px 12px;border-bottom:1px solid #EAE6DF;text-align:right;">Rs. ${(Number(item.totalPrice) || 0).toLocaleString()}</td>
+        </tr>`
+    )
+    .join('');
+
+  const paymentLabel =
+    order.paymentMethod === 'online_payment'
+      ? 'Online Payment (Fonepay / eSewa / WhatsApp)'
+      : 'Cash on Delivery';
+
+  return `
+    <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;background:#FBF9F5;border:1px solid #EAE6DF;border-radius:12px;overflow:hidden;color:#1C1E1B;">
+      <div style="background:#1C3F30;color:#FBF9F5;padding:20px 24px;">
+        <div style="font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#C89B53;">HIMALLUXE DISPENSARY</div>
+        <h2 style="margin:6px 0 0;font-size:20px;font-weight:600;">
+          ${isOwnerAlert ? `New Order Received: ${escapeHtml(order.id)}` : `Order Confirmed: ${escapeHtml(order.id)}`}
+        </h2>
+      </div>
+      <div style="padding:20px 24px;font-size:13px;line-height:1.5;">
+        <p style="margin-top:0;">
+          ${
+            isOwnerAlert
+              ? `A new order was placed by <strong>${escapeHtml(order.customer?.name)}</strong>.`
+              : `Namaste <strong>${escapeHtml(order.customer?.name)}</strong>, thank you for ordering from Himalluxe.`
+          }
+        </p>
+        <div style="background:#FFFFFF;border:1px solid #EAE6DF;border-radius:8px;padding:12px 16px;margin-bottom:16px;">
+          <div><strong>Order ID:</strong> ${escapeHtml(order.id)}</div>
+          <div><strong>Customer:</strong> ${escapeHtml(order.customer?.name)} (${escapeHtml(order.customer?.phone)})</div>
+          ${order.customer?.email ? `<div><strong>Email:</strong> ${escapeHtml(order.customer.email)}</div>` : ''}
+          <div><strong>Delivery Address:</strong> ${escapeHtml(order.customer?.address)}, ${escapeHtml(order.customer?.city)}</div>
+          ${order.customer?.notes ? `<div><strong>Notes:</strong> ${escapeHtml(order.customer.notes)}</div>` : ''}
+          <div><strong>Payment:</strong> ${escapeHtml(paymentLabel)}</div>
+        </div>
+        <table style="width:100%;border-collapse:collapse;background:#FFFFFF;border:1px solid #EAE6DF;border-radius:8px;overflow:hidden;">
+          <thead>
+            <tr style="background:#F4F1EA;text-align:left;font-size:11px;text-transform:uppercase;color:#7A8074;">
+              <th style="padding:8px 12px;">Item</th>
+              <th style="padding:8px 12px;text-align:center;">Qty</th>
+              <th style="padding:8px 12px;text-align:right;">Price</th>
+            </tr>
+          </thead>
+          <tbody>${itemsRows}</tbody>
+        </table>
+        <div style="margin-top:12px;text-align:right;font-size:14px;">
+          ${order.discountAmount > 0 ? `<div style="color:#1C3F30;">Discount (${escapeHtml(order.discountCode || '')}): - Rs. ${Number(order.discountAmount).toLocaleString()}</div>` : ''}
+          <div>Shipping: ${order.shippingFee === 0 ? 'Complimentary' : `Rs. ${Number(order.shippingFee).toLocaleString()}`}</div>
+          <div style="font-size:16px;font-weight:700;color:#1C3F30;margin-top:4px;">Total: Rs. ${Number(order.totalAmount).toLocaleString()}</div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+async function sendOrderEmails(
+  order: any,
+  notificationConfig?: { adminEmail?: string; notifyOnNewOrder?: boolean; autoOrderConfirm?: boolean }
+) {
+  const mailer = getGmailTransporter();
+  if (!mailer) return;
+
+  const ownerTarget =
+    process.env.ADMIN_NOTIFY_EMAIL?.trim() ||
+    (isValidEmail(notificationConfig?.adminEmail) ? notificationConfig!.adminEmail.trim() : mailer.adminNotifyEmail);
+
+  const tasks: Promise<unknown>[] = [];
+
+  if (notificationConfig?.notifyOnNewOrder !== false && isValidEmail(ownerTarget)) {
+    const itemsSummary = (order.items || [])
+      .map((i: any) => `- ${i.quantity}x ${i.productName} (${i.variantName}): Rs. ${i.totalPrice}`)
+      .join('\n');
+
+    tasks.push(
+      mailer.transporter
+        .sendMail({
+          from: `"Himalluxe Orders" <${mailer.user}>`,
+          to: ownerTarget,
+          ...(isValidEmail(order.customer?.email) ? { replyTo: order.customer.email.trim() } : {}),
+          subject: `New Order ${order.id} — Rs. ${Number(order.totalAmount).toLocaleString()} (${order.customer?.name || 'Customer'})`,
+          text: `New Himalluxe Order ${order.id}\nCustomer: ${order.customer?.name} (${order.customer?.phone})\nAddress: ${order.customer?.address}, ${order.customer?.city}\n\nItems:\n${itemsSummary}\n\nTotal: Rs. ${order.totalAmount}`,
+          html: buildOrderEmailHtml(order, true)
+        })
+        .then(() => console.log(`[Gmail] Owner notification sent to ${ownerTarget} for order ${order.id}`))
+        .catch((err) => console.error(`[Gmail] Owner notification failed for ${order.id}:`, err?.message || err))
+    );
+  }
+
+  if (notificationConfig?.autoOrderConfirm !== false && isValidEmail(order.customer?.email)) {
+    tasks.push(
+      mailer.transporter
+        .sendMail({
+          from: `"Himalluxe Nepal" <${mailer.user}>`,
+          to: order.customer.email.trim(),
+          subject: `Himalluxe Order Confirmed (${order.id})`,
+          text: `Namaste ${order.customer.name},\n\nThank you for your Himalluxe order ${order.id}. Total Payable: Rs. ${order.totalAmount}.\nDelivery Address: ${order.customer.address}, ${order.customer.city}.`,
+          html: buildOrderEmailHtml(order, false)
+        })
+        .then(() => console.log(`[Gmail] Customer confirmation sent to ${order.customer.email} for order ${order.id}`))
+        .catch((err) => console.error(`[Gmail] Customer email failed for ${order.id}:`, err?.message || err))
+    );
+  }
+
+  await Promise.allSettled(tasks);
 }
 
 // ----------------- MONGODB CONNECTION & MANAGER -----------------
@@ -374,6 +542,7 @@ async function createAppServer() {
     const effectiveUri = activeMongoUri || cleanMongoUri(process.env.MONGODB_URI) || LOCAL_FALLBACK_MONGO_URI;
     const uriInfo = parseMongoConnectionInfo(effectiveUri);
     const cloudinaryConfigured = hasConfiguredCloudinary();
+    const gmailCreds = getGmailCredentials();
 
     res.json({
       status: 'ok',
@@ -396,8 +565,48 @@ async function createAppServer() {
         message: cloudinaryConfigured
           ? `Cloudinary active for cloud: ${process.env.CLOUDINARY_CLOUD_NAME}`
           : 'CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, or CLOUDINARY_API_SECRET not set in environment.'
+      },
+      gmail: {
+        configured: Boolean(gmailCreds),
+        senderEmail: gmailCreds?.user,
+        notifyEmail: gmailCreds?.adminNotifyEmail,
+        message: gmailCreds
+          ? `Gmail SMTP active via ${gmailCreds.user}`
+          : 'GMAIL_USER and GMAIL_APP_PASSWORD not set in environment.'
       }
     });
+  });
+
+  // Test Gmail SMTP configuration
+  app.post('/api/notifications/test-email', async (req: Request, res: Response) => {
+    const mailer = getGmailTransporter();
+    if (!mailer) {
+      return res.status(400).json({
+        success: false,
+        message: 'Gmail not configured. Add GMAIL_USER and GMAIL_APP_PASSWORD in .env or host environment variables.'
+      });
+    }
+
+    const recipient = isValidEmail(req.body?.to) ? req.body.to.trim() : mailer.adminNotifyEmail;
+    try {
+      await mailer.transporter.sendMail({
+        from: `"Himalluxe Dispensary" <${mailer.user}>`,
+        to: recipient,
+        subject: 'Himalluxe Gmail Order Notification Test',
+        text: `Success! Your Himalluxe store is ready to send automatic Gmail notifications to ${recipient} whenever orders are placed.`,
+        html: `<div style="font-family:Arial,sans-serif;padding:20px;background:#FBF9F5;border:1px solid #EAE6DF;border-radius:10px;"><h3 style="color:#1C3F30;margin-top:0;">Himalluxe Gmail Notifications Active</h3><p>Your store is connected via <strong>${escapeHtml(mailer.user)}</strong> and will notify <strong>${escapeHtml(recipient)}</strong> when new orders arrive.</p></div>`
+      });
+      return res.json({
+        success: true,
+        message: `Test notification sent to ${recipient}! Check your inbox.`
+      });
+    } catch (err: any) {
+      console.error('[Gmail] Test email failed:', err);
+      return res.status(500).json({
+        success: false,
+        message: err?.message || 'Failed to send test email via Gmail SMTP'
+      });
+    }
   });
 
   // Reconnect to MongoDB
@@ -767,7 +976,15 @@ async function createAppServer() {
         }
       }
 
-      return res.json({ success: true, order: newOrder, mongodbSynced });
+      // Send Gmail order alerts asynchronously without delaying checkout
+      void sendOrderEmails(newOrder, params.notificationConfig);
+
+      return res.json({
+        success: true,
+        order: newOrder,
+        mongodbSynced,
+        emailQueued: Boolean(getGmailCredentials())
+      });
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Failed to create order' });
     }

@@ -19,6 +19,12 @@ export interface ServerStatus {
     cloudName?: string;
     message?: string;
   };
+  gmail?: {
+    configured: boolean;
+    senderEmail?: string;
+    notifyEmail?: string;
+    message?: string;
+  };
 }
 
 export interface SystemStatus {
@@ -159,9 +165,21 @@ export async function fetchOrdersApi(): Promise<Order[]> {
 }
 
 export function createOrderApi(
-  params: CreateOrderParams & { id?: string; date?: string }
-): Promise<{ success: boolean; order: Order; mongodbSynced: boolean }> {
+  params: CreateOrderParams & {
+    id?: string;
+    date?: string;
+    notificationConfig?: {
+      adminEmail?: string;
+      notifyOnNewOrder?: boolean;
+      autoOrderConfirm?: boolean;
+    };
+  }
+): Promise<{ success: boolean; order: Order; mongodbSynced: boolean; emailQueued?: boolean }> {
   return requestJson('/api/orders', jsonRequest('POST', params), 'Failed to create order');
+}
+
+export function testGmailNotification(to?: string): Promise<{ success: boolean; message: string }> {
+  return requestJson('/api/notifications/test-email', jsonRequest('POST', { to }), 'Failed to send test email');
 }
 
 export function updateOrderStatusApi(

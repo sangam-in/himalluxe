@@ -380,8 +380,19 @@ export function createOrder(params: CreateOrderParams): Order {
     orderId: newOrderId
   });
 
-  // Sync order to MongoDB via server API using matching ID & timestamp
-  createOrderApi({ ...params, id: newOrder.id, date: newOrder.date }).catch(err => {
+  const notifSettings = getNotificationSettings();
+
+  // Sync order to MongoDB & send Gmail notifications via server API
+  createOrderApi({
+    ...params,
+    id: newOrder.id,
+    date: newOrder.date,
+    notificationConfig: {
+      adminEmail: notifSettings.adminEmail,
+      notifyOnNewOrder: notifSettings.notifyOnNewOrder,
+      autoOrderConfirm: notifSettings.autoOrderConfirm
+    }
+  }).catch(err => {
     console.warn('[Store] MongoDB createOrder queued/error:', err);
   });
 
