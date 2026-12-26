@@ -512,6 +512,11 @@ async function createAppServer() {
 
   // ----------------- API ENDPOINTS -----------------
 
+  // Lightweight health check for uptime monitoring
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.status(200).json({ status: 'ok' });
+  });
+
   // 1. Health & Connection Status
   app.get('/api/status', async (_req: Request, res: Response) => {
     let mongoConnected = false;
